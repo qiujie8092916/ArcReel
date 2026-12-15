@@ -30,9 +30,30 @@ ArcReel Agent 支持两类来源：
 
 > 统一供应商 API 密钥仅通过受控会话子进程环境或会话级临时配置注入，不会写入全局进程环境，也不会修改宿主机既有的 CLI 配置文件。
 
-同一项目下可并发运行绑定不同供应商凭证或智能体直连的多个会话。会话内空闲时可在对话栏切换同引擎下的供应商模型、直连、推理强度与四级权限模式（`approval-required` < `auto-accept-edits` < `auto` < `full-access`，默认 `auto`）；若需改用另一底层引擎，请新建会话。模型选择器中的收藏对所有会话生效。所选权限模式不受当前引擎支持时，会话改用引擎支持的更安全档位，对话栏显示实际档位与原因；引擎无法强制执行 `approval-required` 时，会话拒绝启动，不会降级。
+同一项目下可并发运行绑定不同供应商凭证或智能体直连的多个会话。会话内空闲时可在对话栏切换同引擎下的供应商模型、直连、推理强度与四级权限模式（`approval-required` < `auto-accept-edits` < `auto` < `full-access`，默认 `auto`）；若需改用另一底层引擎，请新建会话。模型选择器中的收藏对所有会话生效。所选权限模式不受当前引擎支持时，会话改用引擎支持的更安全档位，对话栏显示实际档位与原因；引擎无法强制执行 `approval-required` 时，会话拒绝启动，不会降级。各档位放行规则与 root 环境降级处理见[权限档位与 root 环境降级](#permission-modes)。
 
 Agent 申请生成宫格联合图时，审批卡会列出本次可生成的镜头和跳过原因。如果选中的镜头缺少分镜图提示词，`generate_grid` 整批都不会提交，审批卡显示「将生成 0 项」。请补全提示词后重试。使用 `submit_generation` 时，其他符合条件的组仍可提交，费用只按这些组估算。
+
+### 权限档位与 root 环境降级 {#permission-modes}
+
+内嵌会话对 ArcReel 工具按声明的风险类别（只读、编辑、付费生成、删除覆盖）执行审批。混合批次按其中最高风险一次审批，拒绝时不写入也不向上游发请求。
+
+| 权限模式 | 界面名称 | ArcReel 工具自动放行范围 | 仍需弹窗确认 |
+| --- | --- | --- | --- |
+| `approval-required` | 每次审批 | 仅只读操作 | 编辑、付费生成、删除覆盖 |
+| `auto-accept-edits` | 自动接受编辑 | 只读、编辑 | 付费生成（含批量生成）、删除覆盖 |
+| `auto`（默认） | 智能放行 | 支持原生判断的引擎由引擎判断意图；无原生判断时放行只读、编辑、付费生成 | 引擎判断需确认的操作；无原生判断时仅询问删除覆盖 |
+| `full-access` | 完全访问 | 全部操作 | 无 |
+
+在审批卡片选择「本会话允许」后，当前会话内**同类风险的 ArcReel 工具**不再重复弹窗（例如批量生成图片、视频或配音均属生成风险类，确认一次后本会话内后续同类生成直接放行）；收紧权限档位会清除冲突的会话授权。第三方 MCP 工具不套用上表与跨工具风险授权，其「本会话允许」按具体工具名生效（例如 Pi 在 `auto` 模式下仍会为第三方只读 MCP 工具请求审批）。
+
+**官方 Docker 容器或 root 环境下 Claude Code 只支持两档的原因与应对**：
+
+官方 Docker 镜像默认以 `root` 运行。Claude Code 驱动检测到进程为 `root`（`euid == 0`）时，仅支持「每次审批」与「自动接受编辑」两档：权限菜单仍会列出全部四档，但「智能放行」与「完全访问」显示为不可选，默认请求的「智能放行」及「完全访问」会自动降级为「自动接受编辑」。在此档位下，编辑操作直接放行，但付费生成与删除覆盖仍会弹窗询问。完整运行边界见[容器权限与运行边界](../ops/deployment.md#container-permissions-and-sandbox)。如需减少重复确认，可按场景选用以下方式：
+
+- **同一会话免重复确认**：在首次付费生成审批卡片点击「本会话允许」，同一会话内后续同类 ArcReel 生成操作不再弹窗。
+- **使用不受 root 降级限制的引擎**：Codex 与 Pi 在 root 环境下仍支持全部四档权限。使用 Anthropic Messages 协议的统一供应商文本模型时，可在对话栏次级入口将承载引擎覆写为 **Pi**（Docker 运行镜像已内置 Node.js，可在「设置 → Agent → 新建 Agent」按[CLI 探测与托管安装](#cli-lifecycle)安装 Pi 托管版本或配置显式路径）；也可直接选用路由到 Codex（OpenAI Responses）或 Pi（OpenAI Chat Completions / Gemini）的文本模型。
+- **以非 root 用户运行**：若需在 Claude Code 下使用「智能放行」或「完全访问」，改用非 root 用户运行 ArcReel（例如源码部署）。
 
 ### 排队、插话与改写消息 {#queued-messages}
 
@@ -76,13 +97,25 @@ ArcReel 的订阅登录严格委托各引擎官方未修改 CLI 流程，不逆�
 
 > **团队共享自托管实例建议使用允许团队使用的商业/按量统一供应商 API 密钥**，不要在多人共享的实例中共用单一个人订阅 OAuth 账号或限个人单席位的 API 订阅套餐（例如火山方舟 Agent Plan 等个人套餐条款同样限制密钥仅限本人单席位使用）。具体席位与共享权限以各模型厂商的服务条款为准；按量统一供应商密钥也便于在「设置 → 用量与费用」中查看按量调用的估算费用。
 
-## 3. 统一 MCP 服务登记 {#mcp-registry}
+## 3. 统一 MCP 服务与外部 Agent 接入 {#mcp-registry}
 
 内嵌会话启动时自动挂载内置 `arcreel` 回环 Streamable HTTP MCP 服务（仅监听 `127.0.0.1`，使用可吊销 `Authorization: Bearer` 请求头鉴权），与外部 `/mcp` 共享同一套单源 Agent 工具集及统一的异步批次句柄契约。
 
 两个宿主对同一工具显示相同的风险信息。MCP 注解标明只读和删除覆盖，工具描述还会区分编辑和付费生成。批次按其中最高风险的操作归类。外部宿主自行决定是否放行。
 
 升级后请检查已保存的授权规则。查询视频报价用 `preview_video_generation`，提交付费批次用 `submit_video_generation`。按脚本新建、复制、改名、恢复修订和删除时间线分别用 `create_timeline`、`copy_timeline`、`rename_timeline`、`restore_timeline_revision` 和 `delete_timeline`。针对旧名称 `generate_videos` 和 `manage_timeline` 的授权不会匹配这些新工具。
+
+### 3.1 外部 Agent 接入 ArcReel（远程 MCP） {#external-agent-mcp}
+
+要让本机或远端的 Claude Code、Codex 等外部 Agent 通过远程 MCP 操作 ArcReel，前往「设置 → Agent → 外部 Agent 接入」按以下三步完成配置（也可以直接复制页面给出的提示词发给外部 Agent，读取当前实例的 `/agent-installation-guide.md` 自动完成接线）：
+
+1. **安装公开 skills**：在外部 Agent 的工作目录执行 `npx skills add ArcReel/skills`，安装 `setup-arcreel-skills` 与配套创作技能（`generate-script`、`generate-assets`、`generate-storyboard`、`edit-video`、`manage-project` 及 `adapt-custom-endpoint`）。
+2. **创建访问令牌**：前往「设置 → Agent → 访问令牌」创建一个以 `arc-` 开头的访问令牌。完整令牌仅在创建时显示一次，请立即保存并仅交给信任的外部 Agent；若接线写入的 MCP 配置或 `.arcreel/settings.json` 位于代码仓库内，请将其加入 `.gitignore` 并停止跟踪已有文件，避免明文令牌入库。
+3. **配置远程 MCP 并验证**：在外部 Agent 中运行 `setup-arcreel-skills`，提供「设置 → Agent → 外部 Agent 接入」显示的 MCP 端点地址（`<你的 ArcReel 地址>/mcp`）与访问令牌；调用 `list_projects` 返回结构化项目列表（空列表同样有效）即表示接入完成。
+
+远程访问与反向代理要求（HTTPS、SSE 长连接、`CORS_ORIGINS` 白名单以及即使 `AUTH_ENABLED=false` 也必须携带 `arc-` 令牌）见[环境变量](../ops/deployment.md#environment-variables)。
+
+### 3.2 为内嵌 Agent 登记第三方 MCP 服务 {#third-party-mcp}
 
 在「设置 → Agent → 第三方 MCP」先选择服务生效范围。选择「整个实例」会影响所有项目。只想修改某个项目时，先核对项目名，再添加服务或覆盖继承的开关。会话级覆盖仍只作用于对应会话。
 

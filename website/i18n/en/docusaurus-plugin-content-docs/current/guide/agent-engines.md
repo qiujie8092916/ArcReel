@@ -30,9 +30,30 @@ ArcReel Agent supports two source categories:
 
 > Unified provider API keys are injected only into the isolated session subprocess environment or session-scoped temporary config. ArcReel never writes them into the global process environment and never modifies your host CLI configuration files.
 
-You can run multiple sessions bound to different provider credentials or direct Agent connections concurrently within the same project. While a session is idle, you can switch provider models or direct connections on the same engine, reasoning effort, and the four-level permission mode (`approval-required` < `auto-accept-edits` < `auto` < `full-access`, defaulting to `auto`) from the chat composer; to switch to a different underlying engine, start a new session. Models you favorite in the model picker stay favorited across all sessions. If the current engine does not support the selected permission mode, the session uses a safer mode the engine supports, and the chat composer shows the mode in effect and why; if the engine cannot enforce `approval-required`, the session refuses to start instead of downgrading.
+You can run multiple sessions bound to different provider credentials or direct Agent connections concurrently within the same project. While a session is idle, you can switch provider models or direct connections on the same engine, reasoning effort, and the four-level permission mode (`approval-required` < `auto-accept-edits` < `auto` < `full-access`, defaulting to `auto`) from the chat composer; to switch to a different underlying engine, start a new session. Models you favorite in the model picker stay favorited across all sessions. If the current engine does not support the selected permission mode, the session uses a safer mode the engine supports, and the chat composer shows the mode in effect and why; if the engine cannot enforce `approval-required`, the session refuses to start instead of downgrading. See [Permission Modes and Root-Environment Downgrade](#permission-modes) for tier behavior and Docker/root fallback options.
 
 When the Agent requests approval to generate storyboard grids, the card lists eligible shots and explains any skips. If a selected shot is missing a storyboard prompt, `generate_grid` submits no tasks for the entire batch. The card shows zero eligible shots. Add the missing prompt and try again. With `submit_generation`, other eligible groups can still run, and only those groups count toward the estimate.
+
+### Permission Modes and Root-Environment Downgrade {#permission-modes}
+
+Embedded sessions enforce approvals for ArcReel tools according to each tool's declared risk category (read-only, edit, paid generation, destructive delete/overwrite). Mixed batches are approved once at the highest risk in the batch; denying a batch writes nothing and sends no upstream request.
+
+| Permission Mode | UI Label | Auto-Allowed (ArcReel Tools) | Still Prompts for Approval |
+| --- | --- | --- | --- |
+| `approval-required` | Approval required | Read-only operations only | Edits, paid generation, destructive operations |
+| `auto-accept-edits` | Auto-accept edits | Read-only and edits | Paid generation (including batch generation), destructive operations |
+| `auto` (default) | Auto | Delegated to engine-native judgment when supported; otherwise read-only, edits, and paid generation | Calls flagged by engine-native judgment; otherwise destructive operations only |
+| `full-access` | Full access | All operations | None |
+
+Choosing **Allow for session** on an approval card stops repeat prompts for **ArcReel tools in the same risk category** within the current session (for example, consecutive batch image, video, or voice generation calls share the generation risk category, so approving once allows subsequent generation calls in that session). Tightening the permission mode clears conflicting session grants. Third-party MCP tools do not follow the table above or share cross-tool risk grants; their **Allow for session** grants apply per tool name (for example, Pi in `auto` mode still prompts for read-only third-party MCP tools).
+
+**Why Claude Code supports only two tiers in official Docker containers or under root—and how to handle it**:
+
+The official Docker image runs as `root` by default. When the Claude Code driver detects a `root` process (`euid == 0`), it supports only **Approval required** and **Auto-accept edits**: all four tiers still appear in the permission menu, with **Auto** and **Full access** shown as disabled, and requesting the default **Auto** or **Full access** automatically downgrades to **Auto-accept edits**. In that mode, edits are auto-accepted, while paid generation (including batch generation) and destructive operations still prompt for approval. See [Container Permissions and Runtime Boundaries](../ops/deployment.md#container-permissions-and-sandbox) for full runtime details. To reduce repeated prompts, choose one of the following:
+
+- **Approve once per session**: click **Allow for session** on the first paid-generation approval card so subsequent ArcReel generation actions in the same session proceed without prompting again.
+- **Use an engine without the root downgrade**: Codex and Pi still support all four permission modes under `root`. For unified provider text models using the Anthropic Messages protocol, you can override the engine to **Pi** from the composer's secondary engine control (the Docker runtime image includes Node.js, and you can install the managed Pi release under **Settings → Agent → New Agent** or set an explicit path per [CLI Detection and Managed Installation](#cli-lifecycle)), or select a text model routed to Codex (OpenAI Responses) or Pi (OpenAI Chat Completions / Gemini).
+- **Run as a non-root user**: if you need **Auto** or **Full access** with Claude Code, run ArcReel as a non-root user (for example, a source deployment).
 
 ### Queue, steer, and rewrite messages {#queued-messages}
 
@@ -76,13 +97,25 @@ To preserve sign-in state across container rebuilds, mount the per-engine state 
 
 > **For team-shared self-hosted instances, use commercial / pay-as-you-go (metered) unified provider API keys** permitted for team use instead of sharing a single personal subscription OAuth account or a single-seat personal API subscription plan (for example, Volcengine Ark Agent Plan terms also restrict API keys to single-seat personal use). Always follow the provider's terms of service; metered unified provider keys also let you review estimated costs in Settings → Usage & cost.
 
-## 3. Unified MCP Server Registry {#mcp-registry}
+## 3. Unified MCP Registry and External Agent Access {#mcp-registry}
 
 Every embedded session automatically mounts the built-in `arcreel` loopback Streamable HTTP MCP server (listening on `127.0.0.1` only, authenticated via revocable `Authorization: Bearer` headers), sharing the exact same single-source Agent toolset and unified async batch-handle contract with external `/mcp`.
 
 Both hosts show the same risk information for shared tools. MCP annotations identify read-only and destructive operations. Tool descriptions distinguish edits from paid generation. A batch takes the highest risk of its operations. The external host decides which calls to allow.
 
 If you have saved permission rules, review them after upgrading. Use `preview_video_generation` to check a quote and `submit_video_generation` to submit a paid batch. Use `create_timeline` to start from a script and `copy_timeline` to copy an existing cut. Use `rename_timeline`, `restore_timeline_revision` and `delete_timeline` to manage timelines. Rules for the old names `generate_videos` and `manage_timeline` do not apply to these tools.
+
+### 3.1 Connecting an External Agent to ArcReel (Remote MCP) {#external-agent-mcp}
+
+To let an external agent such as Claude Code or Codex operate ArcReel over remote MCP, open **Settings → Agent → External agent access** and complete the three steps below (or copy the prompt shown on that page so the external agent reads your instance's `/agent-installation-guide.md` and sets up the connection for you):
+
+1. **Install public skills**: run `npx skills add ArcReel/skills` in your external agent's working directory to install `setup-arcreel-skills` and the shared creative skills (`generate-script`, `generate-assets`, `generate-storyboard`, `edit-video`, `manage-project`, and `adapt-custom-endpoint`).
+2. **Create an access token**: open **Settings → Agent → Access tokens** and create an access token with the `arc-` prefix. The full token is shown only once—save it immediately and share it only with an external agent you trust. If the MCP config or `.arcreel/settings.json` written by setup lives inside a Git repository, add them to `.gitignore` and untrack any already-tracked copy so the plaintext token is never committed.
+3. **Configure remote MCP and verify**: run `setup-arcreel-skills` in the external agent and provide the MCP endpoint URL (`<your ArcReel URL>/mcp`) from **Settings → Agent → External agent access** together with your access token. Connection setup is complete once `list_projects` returns a structured project list (an empty list is valid).
+
+See [Environment Variables](../ops/deployment.md#environment-variables) for remote access and reverse-proxy requirements (HTTPS, SSE streaming, `CORS_ORIGINS` allowlisting, and mandatory `arc-` token authentication even when `AUTH_ENABLED=false`).
+
+### 3.2 Registering Third-Party MCP Servers for Embedded Agents {#third-party-mcp}
 
 Under **Settings → Agent → Third-party MCP**, select the service scope first. **Entire instance** affects all projects. To change one project, verify the project name before adding a server or overriding an inherited switch. Session overrides apply only to the corresponding session.
 
