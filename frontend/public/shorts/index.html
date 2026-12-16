@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>短视频创作 · Studio</title>
+    <link rel="stylesheet" href="./studio.css" />
+  </head>
+  <body>
+    <header>
+      <b><i>▶</i> 短视频工作台</b
+      ><select id="project" aria-label="工程"></select>
+      <nav>
+        <a href="/app/projects">项目库</a><a id="chat">项目与 AI 会话</a><a id="edit">剪辑时间线</a
+        ><a href="/app/settings?section=usage">用量记录 ↗</a>
+      </nav>
+    </header>
+    <div id="notice" role="status">正在读取工程…</div>
+    <main>
+      <aside>
+        <h3>01　镜头 <button id="add">＋ 新镜头</button></h3>
+        <select id="episode" aria-label="分集"></select>
+        <div id="shots"></div>
+        <h3>角色档案</h3>
+        <select id="actor" aria-label="人物"></select>
+        <div class="row">
+          <div>
+            <img id="bodyPic" alt="形象" /><label>形象 · 图 1<select id="body"></select></label>
+          </div>
+          <div>
+            <img id="facePic" alt="面部" /><label>面部 · 图 2<select id="face"></select></label>
+          </div>
+        </div>
+        <details>
+          <summary>人物偏好与声音</summary>
+          <p id="bio"></p>
+          <audio controls id="listen"></audio><a id="roles">编辑项目人物 →</a>
+        </details>
+        <h3>项目素材</h3>
+        <label class="drop"
+          >＋ 导入图片、音频或视频<input id="upload" type="file" accept="image/*,video/*,audio/*"
+        /></label>
+        <label>穿搭或商品图<select id="outfit"></select></label><img hidden id="outfitPic" alt="商品参考" />
+        <label>来源链接<input type="url" id="source" placeholder="可选，记录商品或原片出处" /></label>
+      </aside>
+      <section>
+        <h3>02　同步审片 <span id="clock">00.00 s</span></h3>
+        <div class="screens">
+          <figure>
+            <video id="ref" playsinline preload="metadata"></video>
+            <figcaption id="refTitle">动作参考</figcaption>
+          </figure>
+          <figure>
+            <video id="take" playsinline preload="metadata"></video>
+            <figcaption id="takeTitle">当前镜头</figcaption>
+          </figure>
+        </div>
+        <input id="seek" type="range" step=".001" value="0" max="1" aria-label="同步定位" />
+        <div class="row controls">
+          <button id="prev">− 1 帧</button><button id="play">▶ 同步播放</button
+          ><button id="next">＋ 1 帧</button
+          ><select aria-label="速度" id="speed">
+            <option value="1">原速</option>
+            <option value=".5">半速</option>
+            <option value=".25">¼ 速</option></select
+          ><select id="sound" aria-label="监听">
+            <option>听原声</option>
+            <option>听候选</option>
+            <option>静音</option>
+          </select>
+        </div>
+        <div id="beats"></div>
+        <h3>渲染与成片 <button id="refresh">刷新</button></h3>
+        <div id="versions"></div>
+        <div id="publishBox" hidden>
+          <p id="meta"></p>
+          <label><input id="approved" type="checkbox" /> 已核对原速动作、身份、连续性和声音</label>
+          <label><input id="crop" type="checkbox" /> 居中裁成 9∶16，不放大</label>
+          <label><input id="original" type="checkbox" /> 沿用动作片原声，按其时长收尾</label>
+          <label id="trimRow" hidden><input id="trim" type="checkbox" /> 只裁去超过请求时长的片尾</label>
+          <button class="primary" id="publish">导出新版本并采用到镜头</button>
+          <div id="exports"></div>
+        </div>
+      </section>
+      <aside>
+        <h3>03　创作 <button id="save">保存到镜头</button></h3>
+        <label
+          >创作类型<select id="scene">
+            <option>参考跟拍</option>
+            <option>生活分享</option>
+            <option>酒店打卡</option>
+            <option>旅行 Vlog</option>
+            <option>穿搭展示</option>
+            <option>对镜自拍</option>
+            <option>口播</option>
+            <option>剧情模仿</option>
+            <option>音乐短片</option>
+            <option>商品展示</option>
+            <option>自由创作</option>
+          </select></label
+        >
+        <label>动作片 · 可留空<select id="motion"></select></label>
+        <div class="row">
+          <button id="analyse">生成 24 fps 副本并找重拍</button><button id="mark">＋ 标记</button>
+        </div>
+        <label
+          >时间点与动作<textarea rows="2" id="markers" placeholder="秒数 + 动作说明，逗号分隔"></textarea>
+        </label>
+        <label
+          >镜头指令<textarea
+            rows="7"
+            id="prompt"
+            placeholder="人物、地点、光线、动作、情绪与运镜"
+          ></textarea>
+        </label>
+        <div class="row">
+          <button id="template">插入场景提纲</button><button id="restore">恢复镜头</button>
+        </div>
+        <label
+          >音轨<select id="audio">
+            <option value="forced">原声锁定 · 跟拍</option>
+            <option value="generate">生成声音</option>
+            <option value="none">静音</option>
+          </select></label
+        >
+        <label>独立声线 · 对白<select id="voice"></select></label>
+        <label>本机引擎<select id="engine"></select></label><button id="health">检查本机服务</button>
+        <span id="online"></span>
+        <div class="row">
+          <label>生成尺寸<input id="size" value="736x1280" /></label
+          ><label
+            >帧数 · 24 fps<input id="frames" type="number" min="9" max="721" step="8" value="121"
+          /></label>
+        </div>
+        <div class="row">
+          <label>种子<input id="seed" type="number" value="42" /></label
+          ><label>步数 · 0 跟随引擎<input id="steps" value="0" type="number" /></label
+          ><label>CFG<input id="cfg" value="1" type="number" step=".1" /></label>
+        </div>
+        <button id="review" class="primary">核对生成请求 →</button>
+      </aside>
+    </main>
+    <dialog id="check">
+      <h2>确认本次渲染</h2>
+      <p>保存到项目镜头后，才会进入本机队列。原成片保留至你采用新版本。</p>
+      <pre id="payload"></pre>
+      <div class="row">
+        <button id="back">返回修改</button><button id="run" class="primary">保存并开始生成</button>
+      </div>
+    </dialog>
+    <footer>
+      短视频扩展版　·　<a href="https://github.com/ArcReel/ArcReel" rel="noreferrer"
+        >Powered by ArcReel — https://github.com/ArcReel/ArcReel</a
+      >
+    </footer>
+    <script type="module" src="./studio.js"></script>
+  </body>
+</html>

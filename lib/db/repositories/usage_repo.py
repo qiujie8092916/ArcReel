@@ -4,6 +4,7 @@ import base64
 import binascii
 import json
 import logging
+import math
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
@@ -46,6 +47,15 @@ logger = logging.getLogger(__name__)
 
 MAX_BILLED_DURATION_SECONDS = 86400
 MAX_PROVIDER_RESPONSE_BYTES = 64 * 1024
+
+
+def _duration_seconds(value: object) -> int | None:
+    """SQLite INTEGER columns can contain fractional seconds from older video integrations."""
+    if value is None or isinstance(value, int):
+        return value
+    if not isinstance(value, float) or not math.isfinite(value) or value < 0:
+        return None
+    return max(1, math.floor(value + 0.5)) if value else 0
 
 
 def _persisted_size(value: object) -> int:
@@ -287,7 +297,7 @@ class UsageRepository(BaseRepository):
             model=model,
             prompt=prompt,
             resolution=resolution,
-            duration_seconds=duration_seconds,
+            duration_seconds=_duration_seconds(duration_seconds),
             aspect_ratio=aspect_ratio,
             generate_audio=generate_audio,
             status=CallStatus.PENDING,
@@ -347,7 +357,7 @@ class UsageRepository(BaseRepository):
         )
 
         billed = settlement.billed_duration_seconds
-        effective_duration_seconds = (
+        effective_duration_seconds = _duration_seconds(
             billed if billed is not None and 0 < billed <= MAX_BILLED_DURATION_SECONDS else row.duration_seconds
         )
 
@@ -1318,7 +1328,7 @@ def _record_to_dict(row: ApiCall, task_type: str | None) -> dict[str, Any]:
         "text_input_tokens": row.text_input_tokens,
         "text_output_tokens": row.text_output_tokens,
         "resolution": row.resolution,
-        "duration_seconds": row.duration_seconds,
+        "duration_seconds": _duration_seconds(row.duration_seconds),
         "aspect_ratio": row.aspect_ratio,
         "session_id": row.session_id,
     }

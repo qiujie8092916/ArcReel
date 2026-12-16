@@ -1,3 +1,5 @@
+> **短视频创作扩展版** · [功能、配置和适用范围](SHORT_VIDEO.md) · 基于 ArcReel 修改，保留上游署名和许可。
+
 <h1 align="center">
   <br>
   <picture>

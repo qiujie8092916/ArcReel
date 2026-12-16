@@ -98,6 +98,14 @@ export function GlobalHeader() {
       </div>
 
       <div className="flex items-center justify-end gap-1">
+        {!demoMode && currentProjectName && currentProjectData?.generation_mode === "reference_video" && (
+          <a
+            href={`/shorts/index.html?project=${encodeURIComponent(currentProjectName)}`}
+            className={buttonVariants({ variant: "ghost", size: "sm" })}
+          >
+            {t("dashboard:short_video_studio")}
+          </a>
+        )}
         <WorkspaceNotifications onNavigate={handleNotificationNavigate} />
         {usageProjectName && <UsageHeaderEntry projectName={usageProjectName} />}
         <span aria-hidden className="mx-1 h-4 w-px shrink-0 bg-border" />

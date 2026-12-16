@@ -143,6 +143,8 @@ class CapacityTable:
         - provider 已知 + lane 不在表 → 0（不支持）
         - provider 整个未知 → ``_defaults[media_type]``（纯查询，不写回表）
         """
+        if provider_id == "local-shorts":
+            return int(media_type == "video")
         if media_type == RENDER_MEDIA_TYPE:
             return RENDER_LANE_CONCURRENCY if provider_id == RENDER_PROVIDER_ID else 0
         lanes = self._limits.get(provider_id)
@@ -400,6 +402,8 @@ async def _extract_provider(task: dict[str, Any]) -> str:
     project_name = task.get("project_name")
     raw_payload = task.get("payload")
     payload = raw_payload if isinstance(raw_payload, dict) else {}
+    if task.get("task_type") == "reference_video" and payload.get("short_render"):
+        return "local-shorts"
     if task.get("task_type") == "reference_video" and isinstance(task.get("script_file"), str):
         payload = {**payload, "script_file": task["script_file"]}
     is_video = task.get("media_type") == "video" or task.get("task_type") in ("video", "reference_video")

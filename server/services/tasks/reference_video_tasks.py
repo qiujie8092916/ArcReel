@@ -302,6 +302,12 @@ async def execute_reference_video_task(
 
     resource_id 即 unit_id（E{集}U{序号}）；所有创作类型都从自包含 ``video_units`` 读取。
     """
+    if payload.get("short_render"):
+        from server.services.shorts import execute_short
+
+        ensure_dispatch_provider(claimed_provider_id, "local-shorts")
+        return await execute_short(project_name, resource_id, payload, task_id=task_id, user_id=user_id)
+
     payload_script_file = payload.get("script_file")
     if script_file is None and isinstance(payload_script_file, str):
         script_file = payload_script_file

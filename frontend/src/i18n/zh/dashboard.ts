@@ -406,6 +406,7 @@ export default {
   'project_zip_download_started_with_diagnostics': '项目 ZIP 已开始下载，导出包包含 {{count}} 条诊断',
   'export_failed': '导出失败：{{message}}',
   'toggle_options': '切换选项',
+  'short_video_studio': '短视频',
   'export_project_zip': '导出项目归档',
   'exporting_zip': '导出中…',
   'export_zip': '导出项目',

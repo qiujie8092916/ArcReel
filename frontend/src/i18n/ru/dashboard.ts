@@ -423,6 +423,7 @@ export default {
   'project_zip_download_started_with_diagnostics': 'Загрузка ZIP-архива проекта началась, в экспорт входит {{count}} сообщений диагностики',
   'export_failed': 'Не удалось экспортировать: {{message}}',
   'toggle_options': 'Переключить параметры',
+  'short_video_studio': 'Короткие видео',
   'export_project_zip': 'Экспортировать архив проекта',
   'exporting_zip': 'Экспорт…',
   'export_zip': 'Экспортировать проект',

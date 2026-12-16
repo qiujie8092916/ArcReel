@@ -406,6 +406,7 @@ export default {
   'project_zip_download_started_with_diagnostics': 'Project ZIP download started, export contains {{count}} diagnostics',
   'export_failed': 'Export failed: {{message}}',
   'toggle_options': 'Toggle options',
+  'short_video_studio': 'Short videos',
   'export_project_zip': 'Export project archive',
   'exporting_zip': 'Exporting...',
   'export_zip': 'Export project',

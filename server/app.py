@@ -113,6 +113,7 @@ from server.routers.generation import (
     generate,
     grids,
     reference_videos,
+    shorts,
     shot_uploads,
     storyboard_batches,
     tasks,
@@ -645,6 +646,7 @@ app.include_router(
     prompt_templates.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["提示词模版"]
 )
 
+app.include_router(shorts.router, prefix="/api/v1", dependencies=[Depends(get_current_user)])
 app.include_router(auth_router.public_router, prefix="/api/v1", tags=["认证"])
 app.include_router(files.public_router, prefix="/api/v1", tags=["文件管理"])
 app.include_router(external_image_relay.router, prefix="/api/v1", tags=["外部图片回源"])

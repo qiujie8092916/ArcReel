@@ -1,3 +1,5 @@
+> **Short video studio extension** · [Features, configuration and scope](SHORT_VIDEO.md) · Modified version of ArcReel. Upstream attribution and license retained.
+
 <h1 align="center">
   <br>
   <picture>

@@ -408,6 +408,7 @@ export default {
   'mode_badge_narration': 'Thuyết minh/Bình luận 9:16',
   'project_zip_download_started_with_diagnostics': 'Đã bắt đầu tải ZIP dự án, gói xuất chứa {{count}} mục chẩn đoán',
   'export_failed': 'Xuất thất bại: {{message}}',
+  'short_video_studio': 'Video ngắn',
   'export_project_zip': 'Xuất bản lưu trữ dự án',
   'exporting_zip': 'Đang xuất...',
   'export_zip': 'Xuất dự án',
