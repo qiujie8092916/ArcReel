@@ -55,7 +55,7 @@ from lib.script.reference_video.execution_checkpoint import ProviderMediaInput, 
 from server.http.auth import CurrentUserInfo, get_current_user
 from server.http.error_handlers import register_error_handlers
 from server.routers.assets import assets, characters, derivative_uploads
-from server.routers.generation import end_frames, grids, shot_uploads
+from server.routers.generation import end_frames, shot_uploads
 from server.routers.projects import file_view, files, project_trash, versions
 from server.routers.system import object_storage
 from server.services.project import project_retirement
@@ -170,7 +170,6 @@ def api(sessions, project) -> Generator[TestClient]:
         assets.router,
         shot_uploads.router,
         derivative_uploads.router,
-        grids.router,
         end_frames.router,
     ):
         app.include_router(router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)

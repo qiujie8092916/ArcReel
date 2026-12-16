@@ -26,7 +26,7 @@ CREATE_PROJECT = UnscopedToolDeclaration(
     name="create_project",
     description=(
         "新建 ArcReel 项目并写入 project.json，返回规范化 name 供后续工具寻址。"
-        "同名存在时返回 project_exists；广告项目（content_mode=ad）不接受 default_duration 与宫格分镜。"
+        "同名存在时返回 project_exists。使用短视频项目，时长按镜头设置。"
     ),
     request_model=CreateProjectToolRequest,
     domain_key="project",

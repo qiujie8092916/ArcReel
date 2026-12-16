@@ -51,6 +51,10 @@ export function LoginPage() {
       const data = await resp.json() as LoginResponse;
       login(data.access_token, username);
       const returnTo = safeReturnPath(new URLSearchParams(search).get("from"));
+      if (returnTo === "/app/shorts") {
+        window.location.assign("/shorts/index.html");
+        return;
+      }
       setLocation(returnTo ?? "/app/projects");
     } catch (err) {
       setError(errMsg(err, t("auth:login_failed")));

@@ -1,4 +1,6 @@
-> **Short video studio extension** · [Features, configuration and scope](SHORT_VIDEO.md) · Modified version of ArcReel. Upstream attribution and license retained.
+> **Short video studio** · [Features, configuration and scope](SHORT_VIDEO.md) · Modified version of ArcReel. Upstream attribution and license retained.
+>
+> This branch focuses on works, assets and shots. Episode planning and grid storyboards have been removed. Build from this branch and verify with a copy of the data. The upstream description and releases below cover a different feature set.
 
 <h1 align="center">
   <br>

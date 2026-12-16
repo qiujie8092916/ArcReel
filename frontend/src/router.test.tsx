@@ -12,18 +12,8 @@ import { createDeferred } from "@/test/deferred";
 import { makeWorkspaceResponse } from "@/test/factories";
 import { AppRoutes } from "@/router";
 
-vi.mock("@/components/layout", () => ({
-  StudioLayout: ({ children }: { children: React.ReactNode }) => (
-    <div data-testid="studio-layout">{children}</div>
-  ),
-}));
-
-vi.mock("@/components/canvas/StudioCanvasRouter", () => ({
-  StudioCanvasRouter: () => <div data-testid="studio-canvas-router">Studio Canvas</div>,
-}));
-
-vi.mock("@/components/pages/ProjectsPage", () => ({
-  ProjectsPage: () => <div data-testid="projects-page">Projects Page</div>,
+vi.mock("@/components/layout/ShortTools", () => ({
+  ShortTools: () => <div data-testid="studio-canvas-router">Studio Canvas</div>,
 }));
 
 vi.mock("@/components/pages/SystemConfigPage", () => ({

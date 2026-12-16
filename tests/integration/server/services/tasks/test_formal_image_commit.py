@@ -13,10 +13,9 @@ from lib.artifacts.artifact_manifest import (
     ProjectArtifactManifestAdapter,
 )
 from lib.artifacts.generation_input import FrozenGenerationInput
-from lib.infra.api_errors import BadRequestError
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 from server.services.tasks import formal_image_commit, generation_tasks
-from tests.fakes import hook_claim_recheck, stage_and_commit, use_generation_context, use_project_manager
+from tests.fakes import stage_and_commit, use_generation_context, use_project_manager
 from tests.integration.server.services.tasks.generation_tasks_support import (
     FakeGenerator,
     fake_resolve_ctx,
@@ -31,111 +30,31 @@ pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 
 class TestGenerationTasks:
-    async def test_storyboard_skips_manifest_registration_when_version_lookup_fails(self, tmp_path, monkeypatch):
-        pm, project_path = seed_real_task_project(tmp_path)
-        registered: list[tuple[tuple[object, ...], dict[str, object]]] = []
-
-        class _BrokenVersionLookup(FakeGenerator):
-            def get_versions(self, resource_type, resource_id):
-                raise RuntimeError("injected version lookup failure")
-
-        fake_generator = _BrokenVersionLookup(project_path)
-        use_project_manager(monkeypatch, pm)
-        use_generation_context(monkeypatch, fake_resolve_ctx(fake_generator))
-        monkeypatch.setattr(
-            formal_image_commit,
-            "register_current_resource_artifact",
-            lambda *args, **kwargs: registered.append((args, kwargs)),
-        )
-
-        with pytest.raises(RuntimeError, match="injected version lookup failure"):
-            await generation_tasks.execute_storyboard_task(
-                "demo",
-                "E1S01",
-                {"script_file": "episode_1.json", "prompt": "direct prompt"},
-            )
-
-        assert registered == []
-
-    async def test_storyboard_registers_manifest_after_successful_formal_commit(self, tmp_path, monkeypatch):
-        pm, project_path = seed_real_task_project(tmp_path)
+    async def test_schema8_task_rejects_unclaimed_bound_script_before_provider(self, tmp_path, monkeypatch):
+        pm, project_path = seed_real_task_project(tmp_path, register_script=False)
         fake_generator = FakeGenerator(project_path)
         use_project_manager(monkeypatch, pm)
         use_generation_context(monkeypatch, fake_resolve_ctx(fake_generator))
 
-        await generation_tasks.execute_storyboard_task(
-            "demo",
-            "E1S01",
-            {"script_file": "episode_1.json", "prompt": "direct prompt"},
-        )
-
-        entry = ProjectArtifactManifestAdapter(project_path).get_entry(ArtifactKey.episode_storyboard(1, "E1S01"))
-        assert entry is not None
-        assert entry.artifact_path == "storyboards/scene_E1S01.png"
-
-    async def test_schema8_storyboard_refuses_unclaimed_asset_sheets_before_provider(self, tmp_path, monkeypatch):
-        """资产图文件在但清单未登记即不可用：生成在解析供应商之前被拒，一次报全；未登记的上一分镜图只是略去。"""
-        pm, project_path = seed_real_task_project(tmp_path)
         mutate_script_json(
             project_path,
             lambda s: s["segments"][0].__setitem__(
                 "generated_assets", {"storyboard_image": "storyboards/scene_E1S01.png"}
             ),
         )
-        fake_generator = FakeGenerator(project_path)
-
-        use_project_manager(monkeypatch, pm)
-        use_generation_context(monkeypatch, fake_resolve_ctx(fake_generator))
-
-        with pytest.raises(BadRequestError) as refused:
-            await generation_tasks.execute_storyboard_task(
+        register_stale_visual_claim(
+            project_path, ArtifactKey.episode_storyboard(1, "E1S01"), "storyboards/scene_E1S01.png"
+        )
+        with pytest.raises(ValueError, match="episode script is not registered"):
+            await generation_tasks.execute_video_task(
                 "demo",
-                "E1S02",
-                {"script_file": "episode_1.json", "prompt": "direct prompt"},
+                "E1S01",
+                {
+                    "script_file": "episode_1.json",
+                    "prompt": {"action": "跑", "camera_motion": "Static", "dialogue": []},
+                },
             )
-
-        assert refused.value.key == "reference_asset_missing"
-        assert refused.value.params["missing_text"] == "character: Alice, scene: 祠堂, prop: 玉佩"
-        assert refused.value.params["gaps"] == [
-            {"code": "reference_asset_missing", "asset_type": "character", "name": "Alice"},
-            {"code": "reference_asset_missing", "asset_type": "scene", "name": "祠堂"},
-            {"code": "reference_asset_missing", "asset_type": "prop", "name": "玉佩"},
-        ]
-        assert fake_generator.image_calls == []
-
-    @pytest.mark.parametrize("kind", ["storyboard", "video"])
-    async def test_schema8_task_rejects_unclaimed_bound_script_before_provider(self, tmp_path, monkeypatch, kind):
-        pm, project_path = seed_real_task_project(tmp_path, register_script=False)
-        fake_generator = FakeGenerator(project_path)
-        use_project_manager(monkeypatch, pm)
-        use_generation_context(monkeypatch, fake_resolve_ctx(fake_generator))
-
-        if kind == "storyboard":
-            with pytest.raises(ValueError, match="episode script is not registered"):
-                await generation_tasks.execute_storyboard_task(
-                    "demo", "E1S01", {"script_file": "episode_1.json", "prompt": "direct prompt"}
-                )
-            assert fake_generator.image_calls == []
-        else:
-            mutate_script_json(
-                project_path,
-                lambda s: s["segments"][0].__setitem__(
-                    "generated_assets", {"storyboard_image": "storyboards/scene_E1S01.png"}
-                ),
-            )
-            register_stale_visual_claim(
-                project_path, ArtifactKey.episode_storyboard(1, "E1S01"), "storyboards/scene_E1S01.png"
-            )
-            with pytest.raises(ValueError, match="episode script is not registered"):
-                await generation_tasks.execute_video_task(
-                    "demo",
-                    "E1S01",
-                    {
-                        "script_file": "episode_1.json",
-                        "prompt": {"action": "跑", "camera_motion": "Static", "dialogue": []},
-                    },
-                )
-            assert fake_generator.video_calls == []
+        assert fake_generator.video_calls == []
 
     def test_grid_completion_serializes_manifest_registration_with_schema_activation(self, tmp_path):
         from lib.artifacts.artifact_activation import activate_artifact_target_state
@@ -233,151 +152,6 @@ class TestGenerationTasks:
         assert entry is not None
         assert entry.basis_digest == basis.digest
 
-    @pytest.mark.parametrize(
-        ("mutation", "match"),
-        [
-            pytest.param("delete", "no longer registered", id="claim-deleted"),
-            pytest.param("replace", "changed since it was selected", id="bytes-replaced"),
-        ],
-    )
-    async def test_storyboard_rechecks_selected_manifest_claims_before_provider(
-        self, tmp_path, monkeypatch, mutation, match
-    ):
-        pm, project_path = seed_real_task_project(tmp_path)
-
-        def _clear_scene_prop(script: dict) -> None:
-            script["segments"][2]["scenes"] = []
-            script["segments"][2]["props"] = []
-
-        mutate_script_json(project_path, _clear_scene_prop)
-        key = ArtifactKey.asset_sheet("character", "Alice")
-        artifact_path = "characters/Alice.png"
-        register_stale_visual_claim(project_path, key, artifact_path)
-        fake_generator = FakeGenerator(project_path)
-
-        use_project_manager(monkeypatch, pm)
-        use_generation_context(monkeypatch, fake_resolve_ctx(fake_generator))
-        if mutation == "delete":
-            hook_claim_recheck(
-                monkeypatch, before=lambda: ProjectArtifactManifestAdapter(project_path).delete_entry(key)
-            )
-        else:
-            hook_claim_recheck(monkeypatch, before=lambda: (project_path / artifact_path).write_bytes(b"replacement"))
-
-        with pytest.raises(ValueError, match=match):
-            await generation_tasks.execute_storyboard_task(
-                "demo",
-                "E1S03",
-                {"script_file": "episode_1.json", "prompt": "direct prompt"},
-            )
-
-        assert fake_generator.image_calls == []
-
-    async def test_legacy_storyboard_rejects_sheet_replaced_after_reference_freeze(self, tmp_path, monkeypatch):
-        pm, project_path = seed_real_task_project(tmp_path, register_sheets=True)
-        provider_submissions: list[str] = []
-
-        class _SubmittingGenerator(FakeGenerator):
-            async def generate_image_async(self, **kwargs):
-                await kwargs["before_submit"]()
-                provider_submissions.append("submitted")
-                return await super().generate_image_async(**kwargs)
-
-        fake_generator = _SubmittingGenerator(project_path)
-        character_path = project_path / "characters" / "Alice.png"
-
-        use_project_manager(monkeypatch, pm)
-        use_generation_context(monkeypatch, fake_resolve_ctx(fake_generator))
-        hook_claim_recheck(monkeypatch, after_first_pass=lambda: character_path.write_bytes(b"replacement"))
-
-        with pytest.raises(ValueError, match="changed since it was selected"):
-            await generation_tasks.execute_storyboard_task(
-                "demo",
-                "E1S02",
-                {"script_file": "episode_1.json", "prompt": "direct prompt"},
-            )
-
-        assert provider_submissions == []
-        assert fake_generator.image_calls == []
-
-    async def test_storyboard_provider_reads_the_same_reference_bytes_as_its_basis(self, tmp_path, monkeypatch):
-        from lib.artifacts.visual_artifact_provenance import VisualReference, build_storyboard_image_visual_basis
-
-        pm, project_path = seed_real_task_project(tmp_path)
-
-        def _prepare_script(script: dict) -> None:
-            script["segments"][0]["generated_assets"] = {"storyboard_image": "storyboards/scene_E1S01.png"}
-            script["segments"][1]["scenes"] = []
-            script["segments"][1]["props"] = []
-
-        script = mutate_script_json(project_path, _prepare_script)
-        character_path = project_path / "characters" / "Alice.png"
-        previous_path = project_path / "storyboards" / "scene_E1S01.png"
-        character_path.write_bytes(b"selected-character")
-        previous_path.write_bytes(b"selected-previous")
-        register_stale_visual_claim(project_path, ArtifactKey.asset_sheet("character", "Alice"), "characters/Alice.png")
-        register_stale_visual_claim(
-            project_path, ArtifactKey.episode_storyboard(1, "E1S01"), "storyboards/scene_E1S01.png"
-        )
-        expected_basis = build_storyboard_image_visual_basis(
-            resource_id="E1S02",
-            image_prompt=script["segments"][1]["image_prompt"],
-            style="Anime",
-            style_description="cinematic",
-            aspect_ratio="9:16",
-            references=(
-                VisualReference(
-                    path=character_path,
-                    role="asset_sheet",
-                    logical_type="character",
-                    logical_id="Alice",
-                    kind="sheet",
-                ),
-                VisualReference(
-                    path=previous_path,
-                    role="previous_storyboard",
-                    logical_type="storyboard",
-                    logical_id="E1S01",
-                ),
-            ),
-        )
-        captured_basis: list[ArtifactBasis] = []
-
-        class _RacingGenerator(FakeGenerator):
-            def __init__(self):
-                super().__init__(project_path)
-                self.reference_bytes: list[bytes] = []
-
-            async def generate_image_async(self, **kwargs):
-                refs = kwargs["reference_images"]
-
-                def _race_then_read() -> list[bytes]:
-                    character_path.write_bytes(b"changed-character")
-                    previous_path.write_bytes(b"changed-previous")
-                    return [(ref["image"] if isinstance(ref, dict) else ref).read_bytes() for ref in refs]
-
-                self.reference_bytes = await asyncio.to_thread(_race_then_read)
-                return await super().generate_image_async(**kwargs)
-
-        fake_generator = _RacingGenerator()
-        use_project_manager(monkeypatch, pm)
-        use_generation_context(monkeypatch, fake_resolve_ctx(fake_generator))
-
-        def _register(*_args, **kwargs):
-            captured_basis.append(kwargs["basis"])
-            return True
-
-        monkeypatch.setattr(formal_image_commit, "register_current_resource_artifact", _register)
-
-        await generation_tasks.execute_storyboard_task(
-            "demo",
-            "E1S02",
-            {"script_file": "episode_1.json", "prompt": "direct prompt"},
-        )
-
-        assert fake_generator.reference_bytes == [b"selected-character", b"selected-previous"]
-        assert captured_basis == [expected_basis]
-
     async def test_formal_image_commit_requires_the_exact_selected_version_record(self, tmp_path, monkeypatch):
         pm, project_path = seed_real_task_project(tmp_path)
         current = project_path / "characters" / "Alice.png"
@@ -408,64 +182,6 @@ class TestGenerationTasks:
 
         with pytest.raises(RuntimeError, match="creation timestamp"):
             await generation_tasks.execute_character_task("demo", "Alice", {})
-
-    async def test_storyboard_registers_generation_frozen_basis_when_script_changes_in_flight(
-        self, tmp_path, monkeypatch
-    ):
-        from lib.artifacts.visual_artifact_provenance import build_storyboard_image_visual_basis
-
-        pm, project_path = seed_real_task_project(tmp_path)
-        fake_generator = FakeGenerator(project_path)
-        captured: list[ArtifactBasis] = []
-        original_generate = fake_generator.generate_image_async
-
-        async def _generate(**kwargs):
-            # Mutate disk AFTER prompt freeze and BEFORE commit_formal_output runs.
-            await asyncio.to_thread(
-                mutate_script_json,
-                project_path,
-                lambda s: s["segments"][0].__setitem__("image_prompt", "latest persisted prompt"),
-            )
-            return await original_generate(**kwargs)
-
-        fake_generator.generate_image_async = _generate
-        use_project_manager(monkeypatch, pm)
-        use_generation_context(monkeypatch, fake_resolve_ctx(fake_generator))
-
-        def _register(*_args, **kwargs):
-            captured.append(kwargs["basis"])
-            return True
-
-        monkeypatch.setattr(formal_image_commit, "register_task_current_resource_artifact", _register)
-
-        await generation_tasks.execute_storyboard_task(
-            "demo",
-            "E1S01",
-            {"script_file": "episode_1.json", "prompt": "queued prompt"},
-            task_id="storyboard-task",
-        )
-
-        expected = build_storyboard_image_visual_basis(
-            resource_id="E1S01",
-            image_prompt="首镜头",
-            style="Anime",
-            style_description="cinematic",
-            aspect_ratio="9:16",
-            references=(),
-        )
-        latest = build_storyboard_image_visual_basis(
-            resource_id="E1S01",
-            image_prompt="latest persisted prompt",
-            style="Anime",
-            style_description="cinematic",
-            aspect_ratio="9:16",
-            references=(),
-        )
-        assert captured == [expected]
-        assert captured[0].digest != latest.digest
-        assert fake_generator.image_calls[0]["prompt"].startswith("Style: Anime\nVisual style: cinematic")
-        assert "首镜头" in fake_generator.image_calls[0]["prompt"]
-        assert "queued prompt" not in fake_generator.image_calls[0]["prompt"]
 
     async def test_asset_sheet_registers_generation_frozen_basis_when_definition_changes_in_flight(
         self, tmp_path, monkeypatch

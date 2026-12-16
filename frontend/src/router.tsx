@@ -2,9 +2,7 @@
 import { useEffect, useRef } from "react";
 import { Route, Switch, Redirect, useLocation, useParams } from "wouter";
 import { useTranslation } from "react-i18next";
-import { StudioLayout } from "@/components/layout";
-import { StudioCanvasRouter } from "@/components/canvas/StudioCanvasRouter";
-import { ProjectsPage } from "@/components/pages/ProjectsPage";
+import { ShortTools } from "@/components/layout/ShortTools";
 import { LoginPage } from "@/components/pages/LoginPage";
 import { NotFoundPage } from "@/components/pages/NotFoundPage";
 import { ToastOverlay } from "@/components/layout/ToastOverlay";
@@ -12,12 +10,7 @@ import { LazyBoundary } from "@/components/shared/LazyBoundary";
 import { LoadingState } from "@/components/shared/LoadingState";
 import { LeaveGuardProvider } from "@/components/shared/edit-unit/LeaveGuard";
 import { useTrackReturnTo } from "@/components/shared/page-shell/return-to";
-import {
-  buildDemoProjectData,
-  buildDemoScripts,
-  DEMO_PROJECT_NAME,
-  isDemoProject,
-} from "@/onboarding/demo-project";
+import { DEMO_PROJECT_NAME, isDemoProject } from "@/onboarding/demo-project";
 import { setApiReadOnly } from "@/api";
 import {
   shouldLoadEpisodeScript,
@@ -29,7 +22,6 @@ import { useAssistantStore } from "@/stores/assistant-store";
 import { useAuthStore } from "@/stores/auth-store";
 import { useCostStore } from "@/stores/cost-store";
 import { useConfigStatusStore } from "@/stores/config-status-store";
-import { useOnboardingStore } from "@/stores/onboarding-store";
 import { errMsg } from "@/utils/async";
 import { lazyNamed } from "@/utils/lazy-component";
 import {
@@ -49,18 +41,16 @@ const ProjectSettingsPage = lazyNamed(
   "ProjectSettingsPage",
 );
 const AssetLibraryPage = lazyNamed(() => import("@/components/pages/AssetLibraryPage"), "AssetLibraryPage");
-const OnboardingTour = lazyNamed(() => import("@/onboarding/OnboardingTour"), "OnboardingTour");
 
 function ReturnToTracker() {
   useTrackReturnTo();
   return null;
 }
 
-function OnboardingChunkPreloader() {
-  const active = useOnboardingStore((s) => s.active);
+function ShortHome({ project }: { project?: string }) {
   useEffect(() => {
-    if (active) SystemConfigPage.preload();
-  }, [active]);
+    window.location.replace("/shorts/index.html" + (project ? "?project=" + encodeURIComponent(project) : ""));
+  }, [project]);
   return null;
 }
 
@@ -225,16 +215,9 @@ function StudioWorkspace() {
     });
   }, [projectName, routeEpisode, isOverviewRoute, currentProjectData, retryEpisodeProjection]);
 
-  useEffect(() => {
-    if (!projectName || !isDemoProject(projectName)) return;
-    setCurrentProject(projectName, buildDemoProjectData(t), buildDemoScripts(t));
-  }, [projectName, setCurrentProject, t]);
-
-  return (
-    <StudioLayout>
-      <StudioCanvasRouter />
-    </StudioLayout>
-  );
+  if (!projectName || projectName === DEMO_PROJECT_NAME) return <ShortHome />;
+  if (location === "/" || location === "/episodes") return <ShortHome project={projectName} />;
+  return <ShortTools projectName={projectName} />;
 }
 
 
@@ -243,13 +226,16 @@ export function AppRoutes() {
     <LeaveGuardProvider>
       <ConfigStatusLoader />
       <ReturnToTracker />
-      <OnboardingChunkPreloader />
-      <LazyBoundary variant="none">
-        <OnboardingTour />
-      </LazyBoundary>
+
       <LazyBoundary variant="screen">
         <Switch>
           <Route path="/login" component={LoginPage} />
+          <Route path="/app/shorts"><AuthGuard><ShortHome /></AuthGuard></Route>
+          <Route path="/app/shorts/:projectName" nest>
+            <AuthGuard>
+              <StudioWorkspace />
+            </AuthGuard>
+          </Route>
 
           <Route path="/">
             <Redirect to="/app/projects" />
@@ -261,7 +247,7 @@ export function AppRoutes() {
 
           <Route path={ROUTE_APP_PROJECTS}>
             <AuthGuard>
-              <ProjectsPage />
+              <ShortHome />
             </AuthGuard>
           </Route>
 

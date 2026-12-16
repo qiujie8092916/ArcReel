@@ -10,7 +10,6 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
-from lib.agent.profile_manifest import ContentMode
 from lib.catalog.errors import ModelNotInCatalogError
 from lib.episode.episode_ids import describe_episode_for_agent
 from lib.episode.episode_ledger import is_derived_episode_name, normalize_source_text
@@ -72,13 +71,9 @@ class CreateProjectToolRequest(BaseModel):
 
     name: str = Field(description="项目唯一标识，只能包含字母、数字和连字符；后续工具以它寻址项目")
     title: str = Field(default="", description="用户可见的项目标题")
-    content_mode: ContentMode = Field(
-        default="narration", description="内容模式：narration 说书解说、drama 剧集、ad 广告/短片"
-    )
-    generation_mode: Literal["storyboard", "reference_video"] = Field(
-        default="storyboard", description="生成模式：storyboard 先出分镜图再生视频、reference_video 参考图直接生视频"
-    )
-    grid_storyboard: bool = Field(default=False, description="是否使用宫格分镜；广告/短片项目不支持")
+    content_mode: Literal["ad"] = "ad"
+    generation_mode: Literal["reference_video"] = "reference_video"
+    grid_storyboard: Literal[False] = False
     aspect_ratio: str = Field(default="9:16", description="画面比例，如 9:16、16:9")
     default_duration: int | None = Field(
         default=None, gt=0, description="默认单镜时长（秒）；缺省不写入，由视频模型能力决定；广告/短片项目不可用"
@@ -106,13 +101,8 @@ class CreateProjectToolRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_mode_fields(self) -> CreateProjectToolRequest:
-        if self.content_mode == "ad":
-            if self.default_duration is not None:
-                raise ValueError("广告/短片项目不持有 default_duration")
-            if self.grid_storyboard:
-                raise ValueError("广告/短片项目不支持宫格分镜")
-        elif self.target_duration is not None or self.brief is not None:
-            raise ValueError("target_duration 与 brief 仅广告/短片项目可用")
+        if self.default_duration is not None:
+            raise ValueError("短视频项目不持有 default_duration")
         return self
 
 

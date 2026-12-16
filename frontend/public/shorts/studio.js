@@ -55,7 +55,7 @@ async function request(url, method = "GET", data, blob = false) {
   if (data && !form) headers["Content-Type"] = "application/json";
   const r = await fetch(url, { method, headers, body: form ? data : JSON.stringify(data) });
   if (r.status === 401) {
-    location.href = "/login?from=" + e(location.pathname);
+    location.href = "/login?from=/app/shorts";
     throw Error("需要登录");
   }
   if (!r.ok) {
@@ -107,6 +107,7 @@ function pictures() {
   $("outfitPic").hidden = !value("outfit");
 }
 function buttons() {
+  if (shot) sessionStorage.setItem("shorts.unit." + project, shot.unit_id);
   $("shots").replaceChildren();
   for (const s of desk.shots.filter((s) => s.episode == value("episode"))) {
     const b = node(
@@ -117,7 +118,11 @@ function buttons() {
     b.onclick = () => choose(s);
     $("shots").append(b);
   }
-  $("edit").href = "/app/projects/" + e(project) + "/episodes/" + value("episode") + "?view=edit";
+  $("edit").href = "/app/shorts/" + e(project) + "/episodes/" + value("episode") + "?view=edit";
+}
+function assetLinks(base) {
+  for (const key of ["products", "scenes", "props"]) $(key).href = base + "/" + key;
+  $("products").hidden = !desk.single;
 }
 function applyPlan(plan) {
   if (plan.actor !== undefined) {
@@ -158,6 +163,7 @@ function choose(s) {
   $("outfit").value = "";
   $("source").value = "";
   $("scene").value = "自由创作";
+  $("size").value = desk.aspect === "16:9" ? "1280x736" : "736x1280";
   $("audio").value = "generate";
   $("frames").value = Math.ceil(((s?.duration_seconds || 5) * 24 - 1) / 8) * 8 + 1;
   $("prompt").value = (s?.text || "").replace(/^@\[.*?\] 的身形，面部参照 @\[.*?\]。/, "");
@@ -171,27 +177,80 @@ function choose(s) {
   versions();
   say(s ? "已载入镜头 " + s.unit_id : "新镜头 · 可手写指令或插入场景提纲");
 }
+let projectRevision = 0;
 async function openProject() {
+  const revision = ++projectRevision;
   project = value("project");
-  if (!project) return say("请先在项目库建立参考生视频项目及分集", true);
+  stop();
+  document.querySelector("main").hidden = true;
+  document.querySelector("nav").hidden = true;
+  if (!project) return say("点击「＋ 新作品」开始创作。");
+  history.replaceState(null, "", location.pathname + "?project=" + e(project));
+  say("正在打开作品…");
   localStorage.setItem("shorts.last", project);
-  $("chat").href = "/app/projects/" + e(project);
-  $("roles").href = $("chat").href + "/characters";
-  desk = await request(api());
+  const [work, records] = await Promise.all([request(api()), request(api() + "/versions")]);
+  if (revision !== projectRevision) return;
+  desk = work;
+  all = records;
+  const base = "/app/shorts/" + e(project);
+  $("chat").href = base + "/assistant";
+  $("roles").href = base + "/characters";
+  $("usage").href = base + "/usage";
+  assetLinks(base);
   options("actor", Object.keys(desk.actors), "不使用角色");
   if ($("actor").length > 1) $("actor").selectedIndex = 1;
   options(
     "episode",
-    desk.episodes.map((n) => [n, "第 " + n + " 集"]),
+    desk.episodes.map((n) => [n, "片段组 " + n]),
   );
+  $("episode").hidden = desk.episodes.length < 2;
+  $("initialize").hidden = !desk.single || desk.episodes.length > 0;
+  for (const id of ["add", "save", "review"]) $(id).disabled = !desk.episodes.length;
+  $("edit").hidden = !desk.episodes.length;
   for (const id of ["motion", "body", "face", "voice", "outfit"]) $(id).value = "";
   setMedia();
-  all = await request(api() + "/versions");
-  choose(desk.shots.find((s) => s.episode == value("episode")));
-  if (!desk.episodes.length) say("请先在工程中建立分集", true);
+  const previous = desk.shots.find((s) => s.unit_id === sessionStorage.getItem("shorts.unit." + project));
+  if (previous) $("episode").value = previous.episode;
+  choose(previous || desk.shots.find((s) => s.episode == value("episode")));
+  document.querySelector("main").hidden = false;
+  document.querySelector("nav").hidden = false;
+  if (!desk.episodes.length)
+    say(desk.single ? "点击「开始第一个镜头」初始化作品。" : "当前作品暂无可用镜头，请选择其他作品。");
 }
+handle("newWork", () => {
+  $("workTitle").value = "";
+  $("workDialog").showModal();
+  $("workTitle").focus();
+});
+handle("closeWork", () => $("workDialog").close());
+async function startWork() {
+  await post("/api/v1/projects/" + e(project) + "/episodes/1/blank-script");
+  await openProject();
+}
+handle("initialize", startWork);
+handle("createWork", async () => {
+  const title = value("workTitle").trim();
+  if (!title) {
+    $("workTitle").focus();
+    return;
+  }
+  $("workDialog").close();
+  const result = await post("/api/v1/projects", {
+    title,
+    content_mode: "ad",
+    generation_mode: "reference_video",
+    aspect_ratio: value("ratio"),
+  });
+  $("project").add(new Option(title, result.name));
+  $("project").value = result.name;
+  await openProject();
+  if (!desk.episodes.length) await startWork();
+});
 function motion() {
   stop();
+  $("reference").open = value("scene") === "参考跟拍" || !!value("motion");
+  $("dialogue").open = value("scene") === "口播" || !!value("voice");
+  $("ref").parentElement.hidden = !value("motion");
   load("ref", value("motion")).catch(fail);
   put("refTitle", value("motion") ? "动作参考" : "自由创作");
 }
@@ -209,10 +268,10 @@ function scene() {
   const follow = value("scene") === "参考跟拍";
   if (!follow) {
     $("motion").value = "";
-    motion();
   }
   $("audio").value = follow ? "forced" : "generate";
   $("voice").value = value("scene") === "口播" ? desk.actors[value("actor")]?.reference_audio || "" : "";
+  motion();
 }
 const topics = [
   "与 <Video 1> 的动作、重心和节奏同步，保留表情变化和原曲。",
@@ -251,7 +310,7 @@ function plan() {
   for (const id of ["prompt", "scene", "audio", "voice", "motion", "markers", "engine", "size", "source"])
     p[id] = value(id).trim();
   for (const id of ["seed", "cfg", "steps", "frames"]) p[id] = Number(value(id));
-  if (!p.prompt || !p.episode) throw Error("请先选择分集并填写镜头指令");
+  if (!p.prompt || !p.episode) throw Error("请先选择作品并填写镜头指令");
   return p;
 }
 function unitText(p) {
@@ -313,6 +372,7 @@ handle("run", async () => {
   say("正在保存镜头并核验素材…");
   const host = api();
   document.querySelector("main").inert = true;
+  $("newWork").disabled = true;
   $("project").disabled = true;
   try {
     launch.unit = await save(launch);
@@ -321,6 +381,7 @@ handle("run", async () => {
     await refresh();
   } finally {
     document.querySelector("main").inert = false;
+    $("newWork").disabled = false;
     $("project").disabled = false;
     $("review").disabled = false;
   }
@@ -449,6 +510,7 @@ async function review(r) {
   $("trim").checked = false;
   $("trimRow").hidden = !!r.plan.motion || r.frames <= r.plan.frames;
   $("crop").checked = false;
+  $("ref").parentElement.hidden = !r.plan.motion;
   await Promise.all([load("ref", r.plan.motion), load("take", r.file)]);
   put("takeTitle", "候选版本 · " + r.id.slice(0, 6));
   const dims = r.plan.size.split("x").map(Number);
@@ -491,7 +553,15 @@ handle("publish", async () => {
   say("正在导出并写入镜头版本…");
   const id = selected.id;
   await post(
-    api() + "/publish/" + id + "?crop=" + $("crop").checked + "&original=" + $("original").checked + "&trim=" + $("trim").checked,
+    api() +
+      "/publish/" +
+      id +
+      "?crop=" +
+      $("crop").checked +
+      "&original=" +
+      $("original").checked +
+      "&trim=" +
+      $("trim").checked,
   );
   desk = await request(api());
   await refresh();
@@ -518,8 +588,10 @@ $("upload").onchange = async () => {
     if (file.type.startsWith("video")) {
       $("motion").value = r.path;
       motion();
-    } else if (file.type.startsWith("audio")) $("voice").value = r.path;
-    else {
+    } else if (file.type.startsWith("audio")) {
+      $("voice").value = r.path;
+      $("dialogue").open = true;
+    } else {
       $("outfit").value = r.path;
       pictures();
     }

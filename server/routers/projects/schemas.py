@@ -8,7 +8,6 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
 logger = logging.getLogger(__name__)
 
-from lib.agent.profile_manifest import ContentMode
 from lib.db import async_session_factory
 from lib.episode.episode_target_duration import (
     MAX_EPISODE_TARGET_DURATION,
@@ -90,14 +89,14 @@ class CreateProjectRequest(BaseModel):
     name: str | None = None
     title: str | None = None
     style: str | None = ""
-    content_mode: ContentMode | None = "narration"
+    content_mode: Literal["ad"] = "ad"
     aspect_ratio: str | None = "9:16"
     default_duration: int | None = None
     episode_target_duration: int | None = None
     target_duration: int | None = Field(default=None, gt=0)
     brief: str | None = None
-    generation_mode: Literal["storyboard", "reference_video"]
-    grid_storyboard: bool = False
+    generation_mode: Literal["reference_video"] = "reference_video"
+    grid_storyboard: Literal[False] = False
     speech_rate_units_per_second: SpeechRateOverride = None
     style_template_id: str | None = None
     video_backend: str | None = None

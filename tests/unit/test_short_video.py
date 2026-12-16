@@ -7,11 +7,33 @@ from pydantic import ValidationError
 from lib.db.repositories.usage_repo import _duration_seconds
 from lib.generation.generation_queue import reference_video_enqueue_payload
 from lib.generation.generation_worker import CapacityTable
+from server.routers.generation import shorts as routes
 from server.services import shorts
 
 
 def draft(**kwargs):
     return shorts.Plan(episode=1, unit="E1U1", prompt="Street scene", size="512x896", frames=97, seed=10, **kwargs)
+
+
+def test_empty_work_is_visible_before_first_edit(tmp_path, monkeypatch):
+    class Projects:
+        def load_project(self, name):
+            return {
+                "content_mode": "ad",
+                "aspect_ratio": "16:9",
+                "characters": {},
+                "episodes": [{"episode": 1, "script_file": "scripts/episode_1.json"}],
+            }
+
+        def load_script_readonly(self, name, filename):
+            raise FileNotFoundError(filename)
+
+    monkeypatch.setattr(routes, "get_project_manager", Projects)
+    monkeypatch.setattr(shorts, "root", lambda name: tmp_path)
+    desk = routes.desk("new-work")
+    assert desk["single"]
+    assert desk["aspect"] == "16:9"
+    assert desk["episodes"] == desk["shots"] == []
 
 
 @pytest.mark.parametrize(("value", "want"), [(None, None), (8.58, 9), (0.2, 1), (0, 0), (float("nan"), None)])

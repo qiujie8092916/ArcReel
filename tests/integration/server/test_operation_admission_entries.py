@@ -14,7 +14,6 @@ from lib.generation.generation_queue import GenerationQueue
 from lib.project.project_manager import ProjectManager
 from lib.workflow.workflow_plan import WorkflowPlanRequest
 from lib.workflow.workflow_state import WorkflowStateService
-from server.services.episodes.planning import PlanEpisodesRequest, plan_episodes
 from server.services.episodes.script_authoring import (
     GenerateEpisodeScriptRequest,
     GenerateScriptPlanRequest,
@@ -64,17 +63,6 @@ def _manual_episode(projects: ProjectManager) -> None:
             ]
         ),
     )
-
-
-async def test_plan_episodes_without_whole_source_is_refused_with_the_status_reason(tmp_path: Path, db_factory) -> None:
-    projects = _project(tmp_path, "narration")
-
-    outcome = await plan_episodes(
-        ToolRequest(PlanEpisodesRequest()), _scope(projects), _CALLER, _services(projects, db_factory)
-    )
-
-    status = WorkflowStateService(projects).get_status("demo")
-    assert _refusal_reason(outcome) == status.operations["plan_episodes"].reason == "whole_source_missing"
 
 
 async def test_script_plan_without_episode_source_is_refused_with_the_status_reason(tmp_path: Path, db_factory) -> None:

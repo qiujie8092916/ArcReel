@@ -7,7 +7,6 @@ import copy
 import logging
 import math
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -18,42 +17,31 @@ from lib.artifacts.artifact_activation import (
     active_artifact_currency_resolver,
     assert_current_artifact_input_claims_usable,
     bind_artifact_input_claims_to_content_digests,
-    bind_artifact_input_claims_to_frozen_visuals,
     resolve_usable_episode_script_input,
     resolve_usable_storyboard_video_inputs,
 )
 from lib.artifacts.artifact_manifest import (
     ArtifactBasisDescriptor,
-    ArtifactKey,
     compose_video_artifact_basis,
 )
 from lib.artifacts.generation_input import (
     PROMPT_PENDING_CODE,
     AssetSheetInput,
     FrozenGenerationInput,
-    StoryboardImageInput,
     asset_sheet_input,
-    grid_references,
     project_input_observation,
-    storyboard_image_input,
 )
-from lib.artifacts.image_reference_snapshot import FrozenImageReferences, freeze_image_references
 from lib.artifacts.version_manager import PaidVersionCommit
 from lib.artifacts.video_artifact_facts import VideoArtifactCurrencyFacts
 from lib.artifacts.video_visual_provenance import build_storyboard_video_visual_basis
 from lib.artifacts.visual_artifact_provenance import (
-    GridStoryboardVisual,
-    build_grid_composite_visual_basis,
     build_storyboard_video_artifact_visual_basis,
-    project_basis_records_asset_names,
-    project_basis_style_description,
 )
 from lib.config.resolver import video_bucket_for_generation_mode
 from lib.config.service import DEFAULT_VIDEO_POLL_TIMEOUT_SECONDS
 from lib.db.base import DEFAULT_USER_ID
 from lib.generation.deleted_target import GenerationTargetDeletedError
 from lib.generation.generation_queue import (
-    DispatchProviderChanged,
     ensure_dispatch_provider,
     get_generation_queue,
     without_video_execution_identity,
@@ -71,7 +59,6 @@ from lib.infra.api_errors import ConflictError
 from lib.infra.async_thread import run_noninterruptible_sync, run_sync_transaction
 from lib.infra.path_safety import PathTraversalError, try_safe_join
 from lib.infra.thumbnail import extract_video_thumbnail
-from lib.material.formal_objects import formal_commit
 from lib.material.frozen_images import freeze_direct_images_sync, freeze_protection_scope
 from lib.project.asset_derivatives import DERIVATIVE_ASSET_TYPE, DERIVATIVE_TASK_TYPE
 from lib.project.asset_types import (
@@ -89,9 +76,7 @@ from lib.project.project_manager import (
 )
 from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE, resource_relative_path
 from lib.project.task_project_claim import ProjectDeletedDuringTaskError
-from lib.prompts.prompt_style import normalize_style_value
 from lib.prompts.prompt_utils import render_storyboard_video_prompt
-from lib.prompts.reference_image_numbering import require_reference_image_limit
 from lib.script.reference_video.execution_checkpoint import (
     ProviderMediaInput,
     StagedProviderMedia,
@@ -137,18 +122,11 @@ from server.services.currency.video_artifact_currency import (
     complete_video_artifact_commit,
     freeze_video_speech_facts,
 )
-from server.services.grid.grid_error import encode_grid_task_failure
 from server.services.tasks.derivative_sheet_tasks import execute_character_derivative_task
 from server.services.tasks.formal_image_commit import (
-    FormalImageCommitOutcome,
-    FormalImagePlan,
-    StagedImageCommit,
     frozen_generation_input,
     get_aspect_ratio,
-    grid_formal_image_callback,
     run_asset_sheet_image_task,
-    run_formal_image_task,
-    storyboard_formal_image_callback,
 )
 from server.services.tasks.generation_context import (
     AudioLaneRequest,
@@ -414,138 +392,6 @@ def emit_generation_success_batch(
             resource_id,
         )
     return asset_fingerprints
-
-
-@dataclass(frozen=True, slots=True)
-class _StoryboardImageInputs:
-    """分镜图任务在解析 image lane 之前就能备齐的输入：项目快照、剧本 claim 与成立的生成输入。"""
-
-    project: dict[str, Any]
-    project_path: Path
-    currency_resolver: ArtifactCurrencyResolver
-    script_claim: ArtifactInputClaim
-    generation_input: StoryboardImageInput
-
-
-async def execute_storyboard_task(
-    project_name: str,
-    resource_id: str,
-    payload: dict[str, Any],
-    *,
-    user_id: str = DEFAULT_USER_ID,
-    task_id: str | None = None,
-    claimed_provider_id: str | None = None,
-) -> dict[str, Any]:
-    script_file = payload.get("script_file")
-    if not script_file:
-        raise ValueError("script_file is required for storyboard task")
-
-    if payload.get("prompt") is None:
-        raise ValueError("prompt is required for storyboard task")
-
-    def _load() -> _StoryboardImageInputs:
-        _project = get_project_manager().load_project(project_name)
-        _project_path = get_project_manager().get_project_path(project_name)
-        _script = get_project_manager().load_script(project_name, script_file)
-        _script_input = resolve_usable_episode_script_input(
-            project_path=_project_path,
-            project=_project,
-            script=_script,
-            script_filename=str(script_file),
-        )
-        _currency_resolver = active_artifact_currency_resolver(_project_path, _project)
-        _generation_input = storyboard_image_input(
-            _project,
-            _script,
-            episode=_script_input.episode,
-            resource_id=resource_id,
-            observation=project_input_observation(_project_path),
-        )
-        if (_refusal := _generation_input.refusal) is not None:
-            raise input_refusal_error(_refusal)
-        return _StoryboardImageInputs(
-            project=_project,
-            project_path=_project_path,
-            currency_resolver=_currency_resolver,
-            script_claim=_script_input.claim,
-            generation_input=_generation_input,
-        )
-
-    inputs = await run_sync_transaction(_load)
-    project, project_path = inputs.project, inputs.project_path
-    context = await resolve_generation_context(
-        project_name,
-        payload,
-        project=project,
-        project_path=project_path,
-        user_id=user_id,
-        image=ImageLaneRequest(
-            generation_type="i2i" if inputs.generation_input.references else "t2i",
-            references=tuple(ref.visual for ref in inputs.generation_input.references),
-        ),
-    )
-    ensure_dispatch_provider(claimed_provider_id, context.image.provider_model.provider_id)
-
-    def _bind_claims(
-        claims: Sequence[ArtifactInputClaim], content_digests: Mapping[str, str]
-    ) -> tuple[ArtifactInputClaim, ...]:
-        return bind_artifact_input_claims_to_content_digests(
-            resolver=inputs.currency_resolver,
-            claims=claims,
-            content_digests=content_digests,
-        )
-
-    def _freeze() -> FrozenGenerationInput:
-        return inputs.generation_input.freeze(
-            max_reference_images=context.image.max_reference_images,
-            model=context.image.backend_model,
-            bind_claims=_bind_claims,
-        )
-
-    artifact_path = f"storyboards/scene_{resource_id}.png"
-    async with frozen_generation_input(_freeze, task_id=task_id) as frozen:
-        formal_claims = (inputs.script_claim, *frozen.claims)
-
-        async def _assert_claims_usable() -> None:
-            await asyncio.to_thread(assert_current_artifact_input_claims_usable, project_path, formal_claims)
-
-        async def _pre_submit(_generator: Any) -> None:
-            await _assert_claims_usable()
-
-        def _build_commit(generator: Any, outcome_box: list[FormalImageCommitOutcome]) -> StagedImageCommit:
-            return storyboard_formal_image_callback(
-                project_name=project_name,
-                script_file=str(script_file),
-                resource_id=resource_id,
-                artifact_path=artifact_path,
-                prompt=frozen.prompt,
-                versions=generator.versions,
-                task_id=task_id,
-                basis=frozen.basis,
-                outcome_box=outcome_box,
-                project_manager=get_project_manager(),
-            )
-
-        return await run_formal_image_task(
-            project_name=project_name,
-            payload=payload,
-            project=project,
-            user_id=user_id,
-            task_id=task_id,
-            frozen_references=frozen.references,
-            context=context,
-            plan=FormalImagePlan(
-                resource_type="storyboards",
-                resource_id=resource_id,
-                artifact_path=artifact_path,
-                prompt=frozen.prompt,
-                aspect_ratio=inputs.generation_input.canvas_ratio,
-                build_commit_callback=_build_commit,
-                pre_submit=_pre_submit,
-                before_submit=_assert_claims_usable,
-                warnings=frozen.warnings,
-            ),
-        )
 
 
 def _resolve_tts_task_items(
@@ -1605,257 +1451,7 @@ async def execute_product_task(
     )
 
 
-async def execute_grid_task(
-    project_name: str,
-    resource_id: str,
-    payload: dict[str, Any],
-    *,
-    user_id: str = DEFAULT_USER_ID,
-    task_id: str | None = None,
-    claimed_provider_id: str | None = None,
-) -> dict[str, Any]:
-    """Execute a grid joint-image generation task.
-
-    resource_id is the grid_id. Steps:
-    1. Load GridGeneration (an already completed record ends the task without generating),
-       set status to generating
-    2. Generate the joint image via MediaGenerator (versioned as resource_type "grids")
-    3. Mark completed; splitting into storyboard cells is a separate, explicit step
-    """
-    from lib.script.grid.grid_manager import GridManager
-    from lib.script.grid.grid_resolution import grid_image_size
-    from lib.script.grid.layout import grid_aspect_ratio_for
-    from lib.script.grid.models import GridGeneration
-    from lib.script.grid.prompt_builder import build_grid_prompt
-
-    project_path = await asyncio.to_thread(get_project_manager().get_project_path, project_name)
-
-    def _load_grid() -> tuple[GridManager, GridGeneration | None]:
-        manager = GridManager(project_path)
-        return manager, manager.get(resource_id)
-
-    grid_manager, grid = await asyncio.to_thread(_load_grid)
-    if grid is None:
-        raise ValueError(f"grid not found: {resource_id}")
-    project = await asyncio.to_thread(get_project_manager().load_project, project_name)
-    if grid.status == "completed":
-        grid_path = f"grids/{resource_id}.png"
-        resolver = await asyncio.to_thread(active_artifact_currency_resolver, project_path, project)
-        comparison = await asyncio.to_thread(
-            resolver.compare, ArtifactKey.episode_grid(grid.episode, resource_id), artifact_path=grid_path
-        )
-        if not comparison.usable:
-            raise ValueError(f"grid {resource_id} is completed but its composite is not usable")
-        logger.info("宫格已完成，跳过重复入队的生成任务: grid_id=%s task_id=%s", resource_id, task_id)
-        return {"file_path": grid_path, "resource_type": "grids", "resource_id": resource_id}
-    script = await run_sync_transaction(get_project_manager().load_script, project_name, grid.script_file)
-    script_input = await asyncio.to_thread(
-        resolve_usable_episode_script_input,
-        project_path=project_path,
-        project=project,
-        script=script,
-        script_filename=grid.script_file,
-    )
-    artifact_episode = script_input.episode
-    if artifact_episode != grid.episode:
-        raise ValueError(f"grid episode {grid.episode} does not match bound script episode {artifact_episode}")
-
-    frozen_references: FrozenImageReferences | None = None
-    status_before_claim, error_before_claim = grid.status, grid.error_message
-    try:
-        grid.status = "generating"
-        grid.error_message = None
-        await run_sync_transaction(grid_manager.save, grid)
-
-        items, id_field, _char_field, _scene_field, _prop_field = get_storyboard_items(script)
-        item_by_id = {str(item.get(id_field)): item for item in items if isinstance(item, dict)}
-        if len(set(grid.scene_ids)) != len(grid.scene_ids):
-            raise ValueError("grid scene identities must be unique")
-        missing_members = [scene_id for scene_id in grid.scene_ids if scene_id not in item_by_id]
-        if missing_members:
-            raise ValueError(f"grid scenes are no longer present in the bound script: {missing_members}")
-
-        from lib.script.grid.models import ReferenceImage
-
-        grid_input = await asyncio.to_thread(
-            lambda: grid_references(
-                project,
-                script,
-                member_ids=grid.scene_ids,
-                observation=project_input_observation(project_path),
-            )
-        )
-        if (grid_refusal := grid_input.refusal) is not None:
-            raise input_refusal_error(grid_refusal)
-        assembled = grid_input.references
-        visual_references = [reference.visual for reference in assembled]
-        currency_resolver = await asyncio.to_thread(active_artifact_currency_resolver, project_path, project)
-        ctx = await resolve_generation_context(
-            project_name,
-            payload,
-            project=project,
-            project_path=project_path,
-            user_id=user_id,
-            image=ImageLaneRequest(
-                generation_type="i2i" if assembled else "t2i", references=tuple(ref.visual for ref in assembled)
-            ),
-        )
-        ensure_dispatch_provider(claimed_provider_id, ctx.image.provider_model.provider_id)
-
-        require_reference_image_limit(visual_references, ctx.image.max_reference_images, model=ctx.image.backend_model)
-
-        def _freeze_references() -> FrozenImageReferences:
-            nonlocal frozen_references
-            frozen_references = freeze_image_references(
-                [reference.visual.path for reference in assembled] or None,
-                visual_references,
-                model=ctx.image.backend_model,
-            )
-            return frozen_references
-
-        async with freeze_protection_scope(holder_id=task_id):
-            frozen_references = await run_sync_transaction(_freeze_references)
-            formal_claims = list(
-                await asyncio.to_thread(
-                    bind_artifact_input_claims_to_frozen_visuals,
-                    project_path=project_path,
-                    resolver=currency_resolver,
-                    claims=[
-                        script_input.claim,
-                        *(reference.claim for reference in assembled if reference.claim is not None),
-                    ],
-                    source_references=visual_references,
-                    frozen_references=frozen_references.visual_references,
-                )
-            )
-            reference_images = frozen_references.reference_images
-            grid.reference_images = []
-            for reference in assembled:
-                visual = reference.visual
-                if visual.logical_type is None or visual.logical_id is None:
-                    raise ValueError(f"grid reference has no asset identity: {reference.artifact_path}")
-                grid.reference_images.append(
-                    ReferenceImage(path=reference.artifact_path, name=visual.logical_id, ref_type=visual.logical_type)
-                )
-            await run_sync_transaction(grid_manager.save, grid)
-
-            members = tuple(
-                GridStoryboardVisual(
-                    resource_id=scene_id,
-                    image_prompt=item_by_id[scene_id].get("image_prompt"),
-                    video_prompt=item_by_id[scene_id].get("video_prompt"),
-                )
-                for scene_id in grid.scene_ids
-            )
-            member_aspect_ratio = grid.video_aspect_ratio or get_aspect_ratio(project, "storyboards")
-            grid_aspect_ratio = grid_aspect_ratio_for(grid.rows, grid.cols, member_aspect_ratio)
-            prompt_text = build_grid_prompt(
-                scenes=[item_by_id[scene_id] for scene_id in grid.scene_ids],
-                id_field=id_field,
-                rows=grid.rows,
-                cols=grid.cols,
-                style=normalize_style_value(project.get("style")),
-                style_description=normalize_style_value(project.get("style_description")),
-                aspect_ratio=member_aspect_ratio,
-                grid_aspect_ratio=grid_aspect_ratio,
-                references=frozen_references.visual_references,
-            )
-            grid_basis = build_grid_composite_visual_basis(
-                group_id=grid.id,
-                members=members,
-                rows=grid.rows,
-                columns=grid.cols,
-                style=str(project.get("style") or ""),
-                style_description=project_basis_style_description(project),
-                grid_aspect_ratio=grid_aspect_ratio,
-                references=frozen_references.visual_references,
-                asset_names=project_basis_records_asset_names(project),
-            )
-            generator = ctx.generator
-            aspect_ratio = grid_aspect_ratio
-
-            grid.provider = ctx.image.provider_model.provider_id
-            grid.model = ctx.image.backend_model
-            grid.prompt = prompt_text
-            await run_sync_transaction(grid_manager.save, grid)
-            image_size = grid_image_size(
-                ctx.image.resolution, ctx.image.provider_model.provider_id, ctx.image.backend_model
-            )
-            formal_outcomes: list[FormalImageCommitOutcome] = []
-
-            await asyncio.to_thread(assert_current_artifact_input_claims_usable, project_path, formal_claims)
-
-            async def _before_submit() -> None:
-                await asyncio.to_thread(assert_current_artifact_input_claims_usable, project_path, formal_claims)
-
-            async with formal_commit(project_name):
-                await generator.generate_image_async(
-                    prompt=prompt_text,
-                    resource_type="grids",
-                    resource_id=resource_id,
-                    reference_images=reference_images,
-                    reference_sources=frozen_references.source_paths,
-                    frozen_images=frozen_references.descriptors,
-                    aspect_ratio=aspect_ratio,
-                    image_size=image_size,
-                    quality=ctx.image.quality,
-                    before_submit=_before_submit,
-                    formal_output=True,
-                    task_id=task_id,
-                    commit_formal_output=grid_formal_image_callback(
-                        project_path=project_path,
-                        grid_manager=grid_manager,
-                        grid=grid,
-                        resource_id=resource_id,
-                        prompt=str(prompt_text),
-                        versions=generator.versions,
-                        task_id=task_id,
-                        basis=grid_basis,
-                        outcome_box=formal_outcomes,
-                    ),
-                )
-
-            outcome = formal_outcomes[0]
-
-    except DispatchProviderChanged:
-
-        def _restore_status_before_claim() -> None:
-            restored = grid_manager.get(resource_id) or grid
-            restored.status = status_before_claim
-            restored.error_message = error_before_claim
-            grid_manager.save(restored)
-
-        await run_sync_transaction(_restore_status_before_claim)
-        raise
-    except GenerationTargetDeletedError:
-        raise
-    except Exception as exc:
-        failure_text = encode_grid_task_failure(exc)
-
-        def _record_failure() -> None:
-            failed = grid_manager.get(resource_id) or grid
-            failed.status = "failed"
-            failed.error_message = failure_text
-            grid_manager.save(failed)
-
-        await run_sync_transaction(_record_failure)
-        raise
-    finally:
-        if frozen_references is not None:
-            await frozen_references.acleanup()
-
-    grid_result: dict[str, Any] = {
-        "version": outcome.version,
-        "file_path": f"grids/{resource_id}.png",
-        "created_at": outcome.created_at,
-        "resource_type": "grids",
-        "resource_id": resource_id,
-    }
-    return grid_result
-
-
 _TASK_EXECUTORS = {
-    "storyboard": execute_storyboard_task,
     "video": execute_video_task,
     "tts": execute_tts_task,
     "voice_sample": execute_character_voice_sample_task,
@@ -1863,7 +1459,6 @@ _TASK_EXECUTORS = {
     "scene": execute_scene_task,
     "prop": execute_prop_task,
     "product": execute_product_task,
-    "grid": execute_grid_task,
     "reference_video": execute_reference_video_task,
     "image_edit": execute_image_edit_task,
     DERIVATIVE_TASK_TYPE: execute_character_derivative_task,

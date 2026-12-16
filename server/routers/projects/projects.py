@@ -257,19 +257,10 @@ async def create_project(
                     )
                 style_prompt = resolve_template_prompt(req.style_template_id)
 
-            content_mode = req.content_mode or "narration"
-            if content_mode == "ad":
-                if req.default_duration is not None:
-                    raise HTTPException(status_code=400, detail=_t("ad_no_default_duration"))
-                if req.episode_target_duration is not None:
-                    raise HTTPException(status_code=400, detail=_t("ad_no_episode_target_duration"))
-                if req.grid_storyboard:
-                    raise HTTPException(status_code=400, detail=_t("ad_grid_not_supported"))
-            else:
-                if req.target_duration is not None:
-                    raise HTTPException(status_code=400, detail=_t("ad_only_field", field="target_duration"))
-                if req.brief is not None:
-                    raise HTTPException(status_code=400, detail=_t("ad_only_field", field="brief"))
+            if req.default_duration is not None:
+                raise HTTPException(status_code=400, detail=_t("ad_no_default_duration"))
+            if req.episode_target_duration is not None:
+                raise HTTPException(status_code=400, detail=_t("ad_no_episode_target_duration"))
 
             for field_name in _PROJECT_BACKEND_FIELDS:
                 value = getattr(req, field_name)
@@ -297,7 +288,7 @@ async def create_project(
                 extras[SPEECH_RATE_FIELD] = speech_rate
             try:
                 with (
-                    manager.creating_project(project_name, content_mode=req.content_mode or "narration", publish=False),
+                    manager.creating_project(project_name, content_mode=req.content_mode, publish=False),
                     project_change_source("webui"),
                 ):
                     project = manager.create_project_metadata(

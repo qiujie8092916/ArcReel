@@ -1,6 +1,5 @@
 import asyncio
 import json
-import os
 import threading
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -22,17 +21,6 @@ from lib.config.resolver import ConfigResolver
 from lib.db import async_session_factory
 from lib.db.base import DEFAULT_USER_ID
 from lib.db.models.task import GenerationBatch
-from lib.episode.episode_paths import (
-    REFERENCE_VIDEO_SCRIPT_PLAN_FILENAME,
-    SCRIPT_PLAN_FILENAMES,
-    episode_drafts_dir,
-)
-from lib.episode.episode_planner import (
-    EpisodePlanner,
-    EpisodePlanningError,
-    EpisodePlanSummary,
-    PlanResult,
-)
 from lib.generation.generation_batch import GenerationBatchRequestedItem, GenerationBatchRequestSnapshot
 from lib.generation.generation_queue import GenerationQueue
 from lib.generation.generation_queue_client import wait_for_task
@@ -42,7 +30,6 @@ from lib.generation.generation_result import (
     problem_from_task_failure,
 )
 from lib.generation.generation_worker import GenerationWorker
-from lib.generation.video_request_facts import VideoRequestFactsFailure
 from lib.infra.api_errors import ConflictError
 from lib.infra.app_data_dir import AppDataDirStore, set_app_data_dir_store
 from lib.infra.async_thread import run_sync_transaction
@@ -50,7 +37,6 @@ from lib.infra.data_root_layout import DataRootLayout
 from lib.project.project_manager import ProjectManager
 from lib.project.project_migration_failure import ProjectMigrationError, record_migration_failure
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
-from server.services.episodes.planning import PlanEpisodesRequest, plan_episodes
 from server.services.episodes.script_authoring import (
     GenerateEpisodeScriptRequest,
     GenerateScriptPlanRequest,
@@ -390,72 +376,11 @@ async def test_text_submission_cancellation_only_cleans_a_fresh_batch(
     ]
 
 
-@pytest.mark.parametrize("legacy_data_root", [False, True])
-async def test_queued_plan_resolves_data_root_from_current_config_and_preserves_typed_failure(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, legacy_data_root: bool
-) -> None:
-    projects = ProjectManager(tmp_path / "projects")
-    projects.create_project("planning", content_mode="narration")
-    projects.create_project_metadata("planning", "Planning", "", "narration")
-    monkeypatch.setenv("ARCREEL_DATA_DIR", str(projects.data_root))
-    set_app_data_dir_store(AppDataDirStore(projects.data_root))
-    payload: dict[str, Any] = {"instructions": "按章节"}
-    if legacy_data_root:
-        payload["projects_root"] = str(tmp_path / "moved-away")
-    task = {
-        "task_id": "task-plan",
-        "project_name": "planning",
-        "task_type": "text_episode_plan",
-        "payload": payload,
-    }
-
-    class Planner:
-        @classmethod
-        async def create(cls, _project_path):
-            return cls()
-
-        async def plan(self, instructions=None, gap=None):
-            assert instructions == "按章节"
-            return PlanResult(
-                episodes=[
-                    EpisodePlanSummary(
-                        episode=1,
-                        title="第一集",
-                        hook="悬念",
-                        reading_units=800,
-                        ledger_status="planned",
-                        first_sentence="第一句。",
-                        last_sentence="最后一句。",
-                    )
-                ],
-                cursor=None,
-            )
-
-    result = await execute_queued_text_task(task, planner_cls=Planner)
-    assert result["episodes"][0]["title"] == "第一集"
-    assert result["episodes"][0]["first_sentence"] == "第一句。"
-    assert result["episodes"][0]["last_sentence"] == "最后一句。"
-
-    class FailingPlanner(Planner):
-        async def plan(self, instructions=None, gap=None):
-            raise EpisodePlanningError("invalid source window")
-
-    with pytest.raises(RuntimeError) as raised:
-        await execute_queued_text_task(task, planner_cls=FailingPlanner)
-    problem = problem_from_task_failure(str(raised.value))
-    assert problem.code == "episode_planning_failed"
-    assert problem.action is GenerationAction.RETRY
-    assert problem.detail == "invalid source window"
-
-
 @pytest.mark.usefixtures("video_request_facts")
 @pytest.mark.parametrize(
     ("content_mode", "task_type"),
     [
         ("ad", "text_episode_script"),
-        ("drama", "text_drama_script_plan"),
-        ("narration", "text_narration_script_plan"),
-        ("narration", "text_episode_plan"),
     ],
 )
 async def test_queued_text_task_with_a_retired_text_model_fails_with_a_reselectable_problem(
@@ -500,9 +425,6 @@ def _provider_rejected() -> Exception:
 
 _TEXT_TASK_SHAPES = [
     ("ad", "text_episode_script", False),
-    ("drama", "text_drama_script_plan", False),
-    ("narration", "text_narration_script_plan", False),
-    ("narration", "text_reference_script_plan", True),
 ]
 
 
@@ -566,34 +488,6 @@ async def test_queued_text_task_failure_is_refused_only_when_the_provider_refuse
         assert "secret prompt" not in encoded
         assert "INSERT INTO" in caplog.text
         assert "secret prompt" in caplog.text
-
-
-async def test_queued_reference_plan_fails_with_the_real_video_model_problem(set_video_request_facts) -> None:
-    """所选视频模型不支持参考生视频：任务失败带真实问题码与「去配置供应商」，而不是笼统的拒绝。"""
-    projects = ProjectManager(DataRootLayout.current().root)
-    projects.create_project("reference", content_mode="narration")
-    projects.create_project_metadata("reference", "Reference", "", "narration")
-    projects.update_project("reference", lambda project: project.update(generation_mode="reference_video"))
-    _admit_text_operations(projects, "reference")
-    set_video_request_facts(
-        VideoRequestFactsFailure("video_capability_missing_r2v", (("provider", "custom-2"), ("model", "I2V_H3")))
-    )
-
-    task = {
-        "task_id": "task-reference-plan",
-        "project_name": "reference",
-        "task_type": "text_reference_script_plan",
-        "payload": {"episode": 1},
-    }
-    with pytest.raises(RuntimeError) as raised:
-        await execute_queued_text_task(task)
-
-    problem = problem_from_task_failure(str(raised.value))
-    assert (problem.code, problem.action, problem.params) == (
-        "video_capability_missing_r2v",
-        GenerationAction.CONFIGURE_PROVIDER,
-        {"provider": "custom-2", "model": "I2V_H3"},
-    )
 
 
 async def test_cancel_during_started_episode_script_commit_leaves_member_running_to_success(
@@ -682,204 +576,11 @@ async def test_cancel_during_started_episode_script_commit_leaves_member_running
     assert ProjectArtifactManifestAdapter(project_path).get_entry(ArtifactKey.episode_script(1)) is not None
 
 
-async def test_cancel_during_started_episode_plan_commit_leaves_member_running_to_success(
-    tmp_path: Path,
-    file_db_factory,
-    monkeypatch,
-) -> None:
-    bind_session_factory(monkeypatch, file_db_factory)
-    projects = ProjectManager(tmp_path / "projects")
-    monkeypatch.setenv("ARCREEL_DATA_DIR", str(projects.data_root))
-    set_app_data_dir_store(AppDataDirStore(projects.data_root))
-    project_path = projects.create_project("planning", content_mode="narration")
-    projects.create_project_metadata("planning", "Planning", "", "narration")
-    register_project_sources(projects, "planning", whole_source={"novel.txt": "第一章。少年得到古玉，玉中藏着剑诀。"})
-    before_project = (project_path / "project.json").read_bytes()
-    started = threading.Event()
-    release = threading.Event()
-
-    class Generator:
-        model = "fake-model"
-        planning_output_budget = 64000
-
-        async def generate(self, _request, project_name=None):
-            return BackendTextGenerationResult(
-                text='{"episodes":[{"title":"古玉藏诀","hook":"悬念","end_anchor":"玉中藏着剑诀。"}]}',
-                provider="fake",
-                model="fake-model",
-            )
-
-    class BlockingProjectManager(ProjectManager):
-        def update_project(self, *args, **kwargs):
-            result = super().update_project(*args, **kwargs)
-            started.set()
-            release.wait()
-            return result
-
-    async def create_planner(_cls, path):
-        def _build() -> EpisodePlanner:
-            planner = EpisodePlanner(path, generator=Generator())
-            planner.pm = BlockingProjectManager(projects.data_root)
-            return planner
-
-        return await asyncio.to_thread(_build)
-
-    monkeypatch.setattr(EpisodePlanner, "create", classmethod(create_planner))
-    queue = GenerationQueue(session_factory=file_db_factory, project_manager=projects)
-
-    async def execute(task: dict[str, Any], *, claimed_provider_id: str | None = None) -> dict[str, Any]:
-        del claimed_provider_id
-        return await execute_queued_text_task(task)
-
-    worker = await _start_text_worker(queue, execute)
-    services = Services(
-        projects=projects,
-        workflow_planner=object(),
-        capabilities=ConfigResolver(async_session_factory),
-        queue=queue,
-    )
-    try:
-        submitted = await plan_episodes(
-            ToolRequest(PlanEpisodesRequest()),
-            ProjectScope(project_name="planning", data_root=projects.data_root),
-            CallerContext(user_id=DEFAULT_USER_ID, source="mcp"),
-            services,
-        )
-        assert submitted.value is not None
-        batch_id = submitted.value.batch_id
-        task_id = submitted.value.members[0].task_id
-        assert task_id is not None
-        assert await asyncio.to_thread(started.wait, 1)
-        cancelled = await queue.cancel_generation_batch(project_name="planning", batch_id=batch_id)
-        assert cancelled.model_dump() == {"cancelled": [], "skipped_running": [task_id], "skipped_terminal": []}
-    finally:
-        release.set()
-    try:
-        task = await wait_for_task(task_id, 0.01, queue=queue)
-        assert task["status"] == "succeeded"
-    finally:
-        await worker.stop()
-
-    batch = await queue.get_generation_batch(project_name="planning", batch_id=batch_id)
-    assert batch.done is True
-    assert batch.members[0].status == "succeeded"
-    assert (project_path / "project.json").read_bytes() != before_project
-    assert [episode["title"] for episode in projects.load_project("planning")["episodes"]] == ["古玉藏诀"]
-    assert (project_path / "source" / "episode_1.txt").exists()
-
-
-@pytest.mark.parametrize(
-    ("project_name", "generation_mode", "plan_filename", "generated_text"),
-    [
-        (
-            "reference",
-            "reference_video",
-            REFERENCE_VIDEO_SCRIPT_PLAN_FILENAME,
-            '{"units":[{"duration_seconds":4,"source_text":"张三走向村口。","text":"@[未登记角色] 出场"}]}',
-        ),
-        (
-            "narration",
-            "storyboard",
-            SCRIPT_PLAN_FILENAMES["narration"],
-            '{"episode":1,"segments":[{"segment_id":"E1S01","novel_text":"张三走向村口。",'
-            '"duration_seconds":4,"segment_break":false,"characters_in_segment":["未登记角色"],'
-            '"scenes":[],"props":[]}]}',
-        ),
-    ],
-)
-async def test_cancel_during_first_blocked_plan_write_finishes_registration(
-    tmp_path: Path,
-    file_db_factory,
-    monkeypatch,
-    video_request_facts,
-    project_name: str,
-    generation_mode: str,
-    plan_filename: str,
-    generated_text: str,
-) -> None:
-    bind_session_factory(monkeypatch, file_db_factory)
-    projects = ProjectManager(tmp_path / "projects")
-    monkeypatch.setenv("ARCREEL_DATA_DIR", str(projects.data_root))
-    set_app_data_dir_store(AppDataDirStore(projects.data_root))
-    project_path = projects.create_project(project_name, content_mode="narration")
-    projects.create_project_metadata(project_name, project_name, "", "narration")
-    projects.update_project(project_name, lambda project: project.update(generation_mode=generation_mode))
-    register_project_sources(projects, project_name, own_episodes=("张三走向村口。",))
-
-    class Generator:
-        async def generate(self, _request, project_name=None):
-            return BackendTextGenerationResult(text=generated_text, provider="fake", model="fake-model")
-
-    async def create_generator(_task_type, project_name=None, **_kwargs):
-        return Generator()
-
-    use_text_generator(monkeypatch, create_generator)
-    formal_path = episode_drafts_dir(project_path, 1) / plan_filename
-    started = threading.Event()
-    release = threading.Event()
-    original_replace = os.replace
-
-    def blocking_replace(src, dst, **kwargs):
-        original_replace(src, dst, **kwargs)
-        if Path(dst) == formal_path and not started.is_set():
-            started.set()
-            release.wait()
-
-    monkeypatch.setattr("lib.infra.json_io.os.replace", blocking_replace)
-    queue = GenerationQueue(session_factory=file_db_factory, project_manager=projects)
-
-    async def execute(task: dict[str, Any], *, claimed_provider_id: str | None = None) -> dict[str, Any]:
-        del claimed_provider_id
-        return await execute_queued_text_task(task)
-
-    worker = await _start_text_worker(queue, execute)
-    services = Services(
-        projects=projects,
-        workflow_planner=object(),
-        capabilities=ConfigResolver(async_session_factory),
-        queue=queue,
-    )
-    try:
-        try:
-            submitted = await generate_script_plan(
-                ToolRequest(GenerateScriptPlanRequest(episode_id=1)),
-                ProjectScope(project_name=project_name, data_root=projects.data_root),
-                CallerContext(user_id=DEFAULT_USER_ID, source="mcp"),
-                services,
-            )
-            assert submitted.value is not None
-            batch_id = submitted.value.batch_id
-            task_id = submitted.value.members[0].task_id
-            assert task_id is not None
-            assert await asyncio.to_thread(started.wait, 1)
-            cancelled = await queue.cancel_generation_batch(project_name=project_name, batch_id=batch_id)
-            assert cancelled.model_dump() == {"cancelled": [], "skipped_running": [task_id], "skipped_terminal": []}
-        finally:
-            release.set()
-        task = await wait_for_task(task_id, 0.01, queue=queue)
-    finally:
-        await worker.stop()
-
-    assert task["status"] == "succeeded"
-    assert [issue["code"] for issue in task["result"]["blocking_issues"]] == ["unregistered_asset"]
-    assert formal_path.is_file()
-    entry = ProjectArtifactManifestAdapter(project_path).get_entry(ArtifactKey.episode_script_plan(1))
-    assert entry is not None
-    assert entry.artifact_path == formal_path.relative_to(project_path).as_posix()
-    batch = await queue.get_generation_batch(project_name=project_name, batch_id=batch_id)
-    assert batch.done is True
-    assert batch.members[0].status == "succeeded"
-
-
 @pytest.mark.usefixtures("video_request_facts")
 @pytest.mark.parametrize(
     ("project_name", "content_mode", "generation_mode", "handler", "expected_task_type"),
     [
-        ("script", "ad", "storyboard", "script", "text_episode_script"),
-        ("drama", "drama", "storyboard", "script_plan", "text_drama_script_plan"),
-        ("narration", "narration", "storyboard", "script_plan", "text_narration_script_plan"),
-        ("reference", "narration", "reference_video", "script_plan", "text_reference_script_plan"),
-        ("planning", "narration", "storyboard", "plan", "text_episode_plan"),
+        ("script", "ad", "reference_video", "script", "text_episode_script"),
     ],
 )
 async def test_missing_text_default_survives_submission_execution_and_persistence(
@@ -916,16 +617,9 @@ async def test_missing_text_default_survives_submission_execution_and_persistenc
         )
         scope = ProjectScope(project_name=project_name, data_root=projects.data_root)
         caller = CallerContext(user_id=DEFAULT_USER_ID, source="mcp")
-        if handler == "script":
-            outcome = await generate_episode_script(
-                ToolRequest(GenerateEpisodeScriptRequest(episode_id=1)), scope, caller, services
-            )
-        elif handler == "script_plan":
-            outcome = await generate_script_plan(
-                ToolRequest(GenerateScriptPlanRequest(episode_id=1)), scope, caller, services
-            )
-        else:
-            outcome = await plan_episodes(ToolRequest(PlanEpisodesRequest()), scope, caller, services)
+        outcome = await generate_episode_script(
+            ToolRequest(GenerateEpisodeScriptRequest(episode_id=1)), scope, caller, services
+        )
 
         assert outcome.problem is None
         batch = outcome.value

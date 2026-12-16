@@ -7,7 +7,7 @@ from server.services.assets.project_assets import (
     merge_asset,
     rename_asset,
 )
-from server.services.episodes.planning import (
+from server.services.episodes.metadata import (
     EPISODE_META_FIELDS,
     PatchEpisodeMetaRequest,
     patch_episode_meta,

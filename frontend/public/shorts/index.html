@@ -9,19 +9,18 @@
   <body>
     <header>
       <b><i>▶</i> 短视频工作台</b
-      ><select id="project" aria-label="工程"></select>
-      <nav>
-        <a href="/app/projects">项目库</a><a id="chat">项目与 AI 会话</a><a id="edit">剪辑时间线</a
-        ><a href="/app/settings?section=usage">用量记录 ↗</a>
-      </nav>
+      ><select id="project" aria-label="切换作品"></select>
+      <button id="newWork">＋ 新作品</button>
+      <nav><a id="chat">AI 会话</a><a id="edit">剪辑时间线</a><a id="usage">用量记录</a><a href="/app/settings">设置</a></nav>
     </header>
     <div id="notice" role="status">正在读取工程…</div>
     <main>
       <aside>
         <h3>01　镜头 <button id="add">＋ 新镜头</button></h3>
-        <select id="episode" aria-label="分集"></select>
+        <select id="episode" aria-label="作品片段" hidden></select>
+        <button id="initialize" hidden>开始第一个镜头</button>
         <div id="shots"></div>
-        <h3>角色档案</h3>
+        <h3>人物<a id="roles">管理人物 →</a></h3>
         <select id="actor" aria-label="人物"></select>
         <div class="row">
           <div>
@@ -34,17 +33,21 @@
         <details>
           <summary>人物偏好与声音</summary>
           <p id="bio"></p>
-          <audio controls id="listen"></audio><a id="roles">编辑项目人物 →</a>
+          <audio controls id="listen"></audio>
         </details>
-        <h3>项目素材</h3>
+        <h3>商品与穿搭<a id="products">管理商品 →</a></h3>
         <label class="drop"
           >＋ 导入图片、音频或视频<input id="upload" type="file" accept="image/*,video/*,audio/*"
         /></label>
         <label>穿搭或商品图<select id="outfit"></select></label><img hidden id="outfitPic" alt="商品参考" />
         <label>来源链接<input type="url" id="source" placeholder="可选，记录商品或原片出处" /></label>
+        <details id="library">
+          <summary>场景与道具</summary>
+          <a id="scenes">场景库 →</a>　<a id="props">道具库 →</a>
+        </details>
       </aside>
       <section>
-        <h3>02　同步审片 <span id="clock">00.00 s</span></h3>
+        <h3>02　审片 <span id="clock">00.00 s</span></h3>
         <div class="screens">
           <figure>
             <video id="ref" playsinline preload="metadata"></video>
@@ -99,13 +102,16 @@
             <option>自由创作</option>
           </select></label
         >
-        <label>动作片 · 可留空<select id="motion"></select></label>
-        <div class="row">
-          <button id="analyse">生成 24 fps 副本并找重拍</button><button id="mark">＋ 标记</button>
-        </div>
-        <label
-          >时间点与动作<textarea rows="2" id="markers" placeholder="秒数 + 动作说明，逗号分隔"></textarea>
-        </label>
+        <details id="reference">
+          <summary>动作参考与拍点</summary>
+          <label>动作片 · 可留空<select id="motion"></select></label>
+          <div class="row">
+            <button id="analyse">生成 24 fps 副本并找重拍</button><button id="mark">＋ 标记</button>
+          </div>
+          <label
+            >时间点与动作<textarea rows="2" id="markers" placeholder="秒数 + 动作说明，逗号分隔"></textarea>
+          </label>
+        </details>
         <label
           >镜头指令<textarea
             rows="7"
@@ -123,7 +129,10 @@
             <option value="none">静音</option>
           </select></label
         >
-        <label>独立声线 · 对白<select id="voice"></select></label>
+        <details id="dialogue">
+          <summary>对白与声线</summary>
+          <label>独立声线<select id="voice"></select></label>
+        </details>
         <label>本机引擎<select id="engine"></select></label><button id="health">检查本机服务</button>
         <span id="online"></span>
         <div class="row">
@@ -132,14 +141,31 @@
             >帧数 · 24 fps<input id="frames" type="number" min="9" max="721" step="8" value="121"
           /></label>
         </div>
-        <div class="row">
-          <label>种子<input id="seed" type="number" value="42" /></label
-          ><label>步数 · 0 跟随引擎<input id="steps" value="0" type="number" /></label
-          ><label>CFG<input id="cfg" value="1" type="number" step=".1" /></label>
-        </div>
+        <details>
+          <summary>高级采样参数</summary>
+          <div class="row">
+            <label>种子<input id="seed" type="number" value="42" /></label
+            ><label>步数 · 0 跟随引擎<input id="steps" value="0" type="number" /></label
+            ><label>CFG<input id="cfg" value="1" type="number" step=".1" /></label>
+          </div>
+        </details>
         <button id="review" class="primary">核对生成请求 →</button>
       </aside>
     </main>
+    <dialog id="workDialog">
+      <h2>新建短视频</h2>
+      <label>作品名称<input id="workTitle" maxlength="80" placeholder="比如，周末的海边" /></label>
+      <label
+        >画幅<select id="ratio">
+          <option>9:16</option>
+          <option>16:9</option>
+        </select></label
+      >
+      <p>新作品从空白镜头开始。要沿用已有作品的人物和素材，可在原作品里新增镜头。</p>
+      <div class="row">
+        <button id="closeWork">返回</button><button id="createWork" class="primary">创建作品</button>
+      </div>
+    </dialog>
     <dialog id="check">
       <h2>确认本次渲染</h2>
       <p>保存到项目镜头后，才会进入本机队列。原成片保留至你采用新版本。</p>

@@ -14,9 +14,15 @@ from lib.episode.source_file_changes import (
     SourceFileChangeOutcome,
     render_source_file_impact_text,
 )
+from lib.generation.generation_queue import get_generation_queue
 from lib.infra.async_thread import run_sync_transaction
 from server.http.i18n import Translator
-from server.routers.episodes.episode_management import episode_has_active_tasks
+from server.services.tasks.episode_activity import episode_has_active_tasks as episode_tasks_active
+
+
+async def episode_has_active_tasks(project_name: str, episode: int) -> bool:
+    return await episode_tasks_active(get_generation_queue(), project_name, episode)
+
 
 _STATUS: dict[str, int] = {
     "source_file_not_found": 404,

@@ -22,9 +22,7 @@ from server.services.media.batch_submission import (
 from server.services.media.image_edits import EditImagesRequest, edit_images
 from server.services.media.narration_audio import GenerateNarrationAudioRequest, generate_narration_audio
 from server.services.media.storyboards import (
-    GenerateStoryboardsRequest,
     ManageEndFrameRequest,
-    generate_storyboards,
     manage_end_frame,
     manage_end_frame_summary,
 )
@@ -103,16 +101,6 @@ GENERATE_ASSETS = generation_tool(
     handler=generate_assets,
 )
 
-GENERATE_STORYBOARDS = generation_tool(
-    name="generate_storyboards",
-    description=(
-        "为剧本批量生成分镜图（付费）。只补缺图时复用旧图；缺主体资产图、未登记引用或缺 image_prompt 的分镜记 blocked。"
-        "终态返回逐分镜 ID 的 generation_result。"
-    ),
-    request_model=GenerateStoryboardsRequest,
-    handler=generate_storyboards,
-)
-
 EDIT_IMAGES = generation_tool(
     name="edit_images",
     description=(
@@ -160,7 +148,6 @@ MANAGE_END_FRAME = ToolDeclaration(
 MEDIA_GENERATION_TOOLS = (
     GET_ASSET_SHEET_STATUS,
     GENERATE_ASSETS,
-    GENERATE_STORYBOARDS,
     MANAGE_END_FRAME,
     EDIT_IMAGES,
     GENERATE_NARRATION_AUDIO,

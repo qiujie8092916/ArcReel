@@ -365,14 +365,14 @@ def active_episode_tasks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any
 
     from lib.db.base import Base, utc_now
     from lib.db.models.task import Task
-    from server.routers.episodes import episode_management
+    from server.routers.projects import _source_file_changes
 
     db_path = tmp_path / "active_episode_tasks.sqlite3"
     sync_engine = create_engine(f"sqlite:///{db_path}")
     Base.metadata.create_all(sync_engine)
     async_engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
     queue = GenerationQueue(session_factory=async_sessionmaker(async_engine, expire_on_commit=False))
-    monkeypatch.setattr(episode_management, "get_generation_queue", lambda: queue)
+    monkeypatch.setattr(_source_file_changes, "get_generation_queue", lambda: queue)
 
     class _ActiveTaskTable(dict[str, list[dict[str, Any]]]):
         def __setitem__(self, status: str, items: list[dict[str, Any]]) -> None:

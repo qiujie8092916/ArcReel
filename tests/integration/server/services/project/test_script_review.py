@@ -19,7 +19,6 @@ from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactManifestEntry, 
 from lib.artifacts.version_manager import VersionManager
 from lib.config.resolver import ConfigResolver
 from lib.generation.video_request_facts import VideoRequestFactsFailure
-from lib.i18n import _ as i18n_message
 from lib.infra.json_io import atomic_write_json
 from lib.project import project_trash
 from lib.project.project_activity import ACTIVITY_FILENAME, record_project_activity, recorded_project_activity
@@ -27,7 +26,7 @@ from lib.project.project_manager import ProjectManager, find_episode
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 from lib.project.resource_paths import resource_relative_path
 from lib.script import script_review
-from server.agent_toolset.script_authoring import CONFIRM_SCRIPT_REVIEW, GENERATE_EPISODE_SCRIPT
+from server.agent_toolset.script_authoring import GENERATE_EPISODE_SCRIPT
 from server.services.project.script_review import ScriptReviewError, ScriptReviewService
 from server.text_generation import TextGenerationResult
 from tests.factories import make_video_request_facts, register_project_sources
@@ -1040,29 +1039,6 @@ class TestReferenceVideoGateFlow:
         assert not (pm.get_project_path("demo") / "scripts" / "episode_1.json").exists()
         assert (await _service(pm).get_state("demo", 1))["status"] == "pending_review"
 
-    @pytest.mark.parametrize("supported_durations", [(4, 6, 8), (4, 8)])
-    async def test_confirm_tool_reports_the_off_tier_unit_by_position(
-        self, tmp_path, set_video_request_facts, supported_durations
-    ):
-        """Agent 入口：同一场景下失败原因按单元位置说明，不含内部单元 ID。"""
-        set_video_request_facts(_narrowed_rv_facts(supported_durations))
-        pm = _make_project(tmp_path, "drama", generation_mode="reference_video")
-        _write_rv_script_plan(pm, _off_tier_rv_script_plan())
-        ctx = ToolHarness(
-            project_name="demo",
-            data_root=tmp_path / "projects",
-            pm=pm,
-            config_resolver=cast(ConfigResolver, FakeConfigResolver()),
-        )
-
-        refused = await run_declared_tool(CONFIRM_SCRIPT_REVIEW, ctx, {"episode_id": 1})
-
-        assert refused.problem is not None
-        assert "视频单元 2" in refused.problem.detail
-        assert "6s" in refused.problem.detail
-        assert "[4, 8]" in refused.problem.detail
-        assert "E1U02" not in refused.problem.detail
-
     async def test_confirm_other_conversion_refusals_stay_generic(self, tmp_path, video_request_facts):
         """时长越档之外的转换拒绝仍走通用的 conversion_refused。"""
         pm = _make_project(tmp_path, "drama", generation_mode="reference_video")
@@ -1597,33 +1573,6 @@ class TestReferenceVideoScriptPlanMigration:
         assert (await svc.get_state("demo", 1))["status"] == "pending_review"
 
 
-class TestReferenceVideoPromptAuthoringEnforcement:
-    async def test_confirm_tool_materializes_the_script_authoring_reads(self, tmp_path, video_request_facts):
-        """Agent 路径：rv 的 script_plan 未确认时尚无正式脚本，编写入口指向内容确认；confirm_script_review
-        工具确认即生成正式脚本，编写入口随之放行。"""
-        pm = _make_project(tmp_path, "drama", generation_mode="reference_video")
-        _write_rv_script_plan(pm, _rv_script_plan())
-        project_path = pm.get_project_path("demo")
-
-        ctx = ToolHarness(
-            project_name="demo",
-            data_root=tmp_path / "projects",
-            pm=pm,
-            config_resolver=cast(ConfigResolver, FakeConfigResolver()),
-        )
-        refused = await run_declared_tool(GENERATE_EPISODE_SCRIPT, ctx, {"episode_id": 1})
-        assert refused.problem is not None
-        assert "尚无正式脚本" in refused.problem.detail
-        assert "内容确认" in refused.problem.detail
-
-        result = await run_declared_tool(CONFIRM_SCRIPT_REVIEW, ctx, {"episode_id": 1})
-        assert result.problem is None, result
-        assert (project_path / "scripts" / "episode_1.json").exists()
-
-        dry_run = await run_declared_tool(GENERATE_EPISODE_SCRIPT, ctx, {"episode_id": 1, "dry_run": True})
-        assert dry_run.problem is None, dry_run
-
-
 class TestApplicability:
     async def test_reference_video_applicable(self, tmp_path, video_request_facts):
         """reference_video（跨 content_mode）纳入 gate，script_plan 变体判为 reference_video。"""
@@ -1964,86 +1913,6 @@ class TestPromptAuthoringEnforcement:
 
         assert isinstance(result.value, TextGenerationResult), result
         assert "DRY RUN" in result.value.message
-
-    async def test_confirm_tool_unblocks_prompt_authoring(self, tmp_path, video_request_facts):
-        """Agent 路径：confirm_script_review 工具确认后，gate 放行（既有 script_plan→prompt_authoring 不被破坏）。"""
-        pm = _make_project(tmp_path, "drama")
-        _write_script_plan(pm, "drama", _admitted_drama_script_plan())
-        project_path = pm.get_project_path("demo")
-        assert script_review.review_status(project_path, pm.load_project("demo"), 1) == "pending_review"
-
-        ctx = ToolHarness(
-            project_name="demo",
-            data_root=tmp_path / "projects",
-            pm=pm,
-            config_resolver=cast(ConfigResolver, FakeConfigResolver()),
-        )
-        result = await run_declared_tool(CONFIRM_SCRIPT_REVIEW, ctx, {"episode_id": 1})
-
-        assert result.problem is None, result
-        assert script_review.review_status(project_path, pm.load_project("demo"), 1) == "confirmed"
-
-    async def test_confirm_tool_refusal_carries_the_same_loss_text_as_the_web_state(
-        self, tmp_path, video_request_facts
-    ):
-        """Agent 收到的丢失清单与 Web 确认框读的是同一份服务端文本，令牌另在 params 里。"""
-        pm = _make_project(tmp_path, "narration")
-        _write_script_plan(pm, "narration", _narration_script_plan())
-        _write_script(
-            pm,
-            _narration_script(
-                _narration_script_segment(
-                    "E1S01",
-                    end_frame_image="end_frames/scene_E1S01.png",
-                    generated_assets={"narration_audio": "audio/segment_E1S01.wav", "grid_id": "grid_ab12"},
-                )
-            ),
-        )
-        web_overwrite = script_review.overwrite_with_text(
-            (await _service(pm).get_state("demo", 1))["script_overwrite"], i18n_message
-        )
-        assert web_overwrite is not None
-        ctx = ToolHarness(
-            project_name="demo",
-            data_root=tmp_path / "projects",
-            pm=pm,
-            config_resolver=cast(ConfigResolver, FakeConfigResolver()),
-        )
-
-        refused = await run_declared_tool(CONFIRM_SCRIPT_REVIEW, ctx, {"episode_id": 1})
-
-        assert refused.problem is not None
-        assert refused.problem.code == "script_overwrite_required"
-        assert refused.problem.params == {"script_overwrite": web_overwrite}
-        assert web_overwrite["text"] in refused.problem.detail
-        for lost in ("配音 1 段", "尾帧 1 张", "宫格归属 1 处"):
-            assert lost in web_overwrite["text"]
-
-    async def test_confirm_tool_reports_the_video_request_facts_problem(self, tmp_path, set_video_request_facts):
-        """Agent 路径：视频请求事实解析不出时，确认回执带事实的问题码与参数，不止于内部错误类别。"""
-        set_video_request_facts(
-            VideoRequestFactsFailure(
-                "video_supported_durations_incompatible",
-                (("provider", "p"), ("model", "m"), ("resolution", "1080p"), ("capability", "i2v")),
-            )
-        )
-        pm = _make_project(tmp_path, "drama")
-        _write_script_plan(pm, "drama", _admitted_drama_script_plan())
-        project_path = pm.get_project_path("demo")
-        ctx = ToolHarness(
-            project_name="demo",
-            data_root=tmp_path / "projects",
-            pm=pm,
-            config_resolver=cast(ConfigResolver, FakeConfigResolver()),
-        )
-
-        result = await run_declared_tool(CONFIRM_SCRIPT_REVIEW, ctx, {"episode_id": 1})
-
-        assert result.problem is not None
-        text = result.problem.detail
-        assert "video_supported_durations_incompatible" in text
-        assert "resolution=1080p" in text
-        assert script_review.review_status(project_path, pm.load_project("demo"), 1) == "pending_review"
 
 
 class TestLegacyEnumeration:

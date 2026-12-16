@@ -240,7 +240,7 @@ async def test_retry_success_uses_caller_scoped_queue_and_capabilities(tmp_path:
 async def test_mcp_guard_reads_the_session_projects_root_not_the_global_one(tmp_path: Path, monkeypatch) -> None:
     """声明入口的裁决必须取自会话的项目根：会话可能绑定另一个 projects_root，同名项目不是同一个项目。"""
 
-    from server.agent_toolset.script_authoring import CONFIRM_SCRIPT_REVIEW
+    from server.agent_toolset.script_authoring import GENERATE_EPISODE_SCRIPT
     from tests.integration.server.agent_tool_support import ToolHarness, run_declared_tool
 
     session_root = tmp_path / "session"
@@ -263,7 +263,7 @@ async def test_mcp_guard_reads_the_session_projects_root_not_the_global_one(tmp_
         ran = True
         return ToolOutcome(value={})
 
-    result = await run_declared_tool(replace(CONFIRM_SCRIPT_REVIEW, handler=_handler), ctx, {"episode_id": 1})
+    result = await run_declared_tool(replace(GENERATE_EPISODE_SCRIPT, handler=_handler), ctx, {"episode_id": 1})
 
     assert ran is True
     assert result.problem is None

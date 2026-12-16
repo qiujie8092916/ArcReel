@@ -100,22 +100,15 @@ from server.routers.assets import (
 )
 from server.routers.episodes import (
     ad_script,
-    episode_management,
-    episode_planning,
-    episodes_view,
     prompt_authoring,
-    script_plan,
-    script_review,
 )
 from server.routers.generation import (
     cost_estimation,
     end_frames,
     generate,
-    grids,
     reference_videos,
     shorts,
     shot_uploads,
-    storyboard_batches,
     tasks,
 )
 from server.routers.projects import (
@@ -499,18 +492,8 @@ app.include_router(
     dependencies=[Depends(get_current_user), Depends(require_project_migration_ok)],
     tags=["项目回收站"],
 )
-app.include_router(episodes_view.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["分集视图"])
-app.include_router(
-    episode_management.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["集管理"]
-)
 app.include_router(
     generate.router,
-    prefix="/api/v1",
-    dependencies=[Depends(get_current_user), Depends(require_project_migration_ok)],
-    tags=["生成"],
-)
-app.include_router(
-    storyboard_batches.router,
     prefix="/api/v1",
     dependencies=[Depends(get_current_user), Depends(require_project_migration_ok)],
     tags=["生成"],
@@ -522,28 +505,10 @@ app.include_router(
     tags=["资产图"],
 )
 app.include_router(
-    script_review.router,
-    prefix="/api/v1",
-    dependencies=[Depends(get_current_user), Depends(require_project_migration_ok)],
-    tags=["内容确认"],
-)
-app.include_router(
     prompt_authoring.router,
     prefix="/api/v1",
     dependencies=[Depends(get_current_user), Depends(require_project_migration_ok)],
     tags=["提示词编写"],
-)
-app.include_router(
-    episode_planning.router,
-    prefix="/api/v1",
-    dependencies=[Depends(get_current_user), Depends(require_project_migration_ok)],
-    tags=["分集规划"],
-)
-app.include_router(
-    script_plan.router,
-    prefix="/api/v1",
-    dependencies=[Depends(get_current_user), Depends(require_project_migration_ok)],
-    tags=["脚本规划"],
 )
 app.include_router(
     ad_script.router,
@@ -618,12 +583,6 @@ app.include_router(
 )
 app.include_router(
     cost_estimation.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["费用估算"]
-)
-app.include_router(
-    grids.router,
-    prefix="/api/v1",
-    dependencies=[Depends(get_current_user), Depends(require_project_migration_ok)],
-    tags=["多宫格分镜图"],
 )
 app.include_router(
     reference_videos.router,

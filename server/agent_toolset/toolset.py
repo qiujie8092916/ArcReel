@@ -5,11 +5,9 @@ from server.agent_toolset.asset_library import ASSET_LIBRARY_TOOLS
 from server.agent_toolset.content_read import CONTENT_READ_TOOLS
 from server.agent_toolset.declaration import AgentToolDeclaration, Blocked, ToolDeclaration, UnscopedToolDeclaration
 from server.agent_toolset.edit_timelines import EDIT_TIMELINE_TOOLS
-from server.agent_toolset.episode_planning import EPISODE_PLANNING_TOOLS
 from server.agent_toolset.final_cuts import FINAL_CUT_TOOLS
 from server.agent_toolset.generation_batches import GENERATION_BATCH_TOOLS
 from server.agent_toolset.global_asset_library import GLOBAL_ASSET_LIBRARY_TOOLS
-from server.agent_toolset.grid_storyboards import GRID_STORYBOARD_TOOLS
 from server.agent_toolset.image_review import IMAGE_REVIEW_TOOLS
 from server.agent_toolset.jianying_drafts import JIANYING_DRAFT_TOOLS
 from server.agent_toolset.media_generation import MEDIA_GENERATION_TOOLS
@@ -32,7 +30,6 @@ AGENT_TOOLSET: tuple[AgentToolDeclaration, ...] = (
     *CONTENT_READ_TOOLS,
     *MEDIA_GENERATION_TOOLS,
     *VOICE_SAMPLE_TOOLS,
-    *GRID_STORYBOARD_TOOLS,
     *IMAGE_REVIEW_TOOLS,
     *PROJECT_ASSET_TOOLS,
     *GLOBAL_ASSET_LIBRARY_TOOLS,
@@ -42,10 +39,9 @@ AGENT_TOOLSET: tuple[AgentToolDeclaration, ...] = (
     *EDIT_TIMELINE_TOOLS,
     *FINAL_CUT_TOOLS,
     *JIANYING_DRAFT_TOOLS,
-    *SCRIPT_AUTHORING_TOOLS,
     *REPAIR_CHANNEL_TOOLS,
+    *SCRIPT_AUTHORING_TOOLS,
     *SCRIPT_EDITING_TOOLS,
-    *EPISODE_PLANNING_TOOLS,
     *WORKFLOW_COMPLETION_TOOLS,
     *PROJECT_TRASH_TOOLS,
     *AGENT_MEMORY_TOOLS,

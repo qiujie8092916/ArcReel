@@ -44,9 +44,15 @@ def desk(project_name: str):
     project = pm.load_project(project_name)
     path = svc.root(project_name)
     shots = []
+    ready = []
     for episode in project["episodes"]:
         if episode.get("script_file"):
-            script = pm.load_script_readonly(project_name, episode["script_file"])
+            try:
+                script = pm.load_script_readonly(project_name, episode["script_file"])
+            except FileNotFoundError:
+                # A new single-video project reserves its script path before the first edit.
+                continue
+            ready.append(episode["episode"])
             shots.extend({**unit, "episode": episode["episode"]} for unit in script.get("video_units", []))
     files = []
     for base in ("characters", "source", "reference_videos", "products", "props", "scenes"):
@@ -60,7 +66,9 @@ def desk(project_name: str):
         "drafts": {file.stem: svc.read(file) for file in svc.folder(path).glob("E*U*.draft")},
         "media": sorted(files),
         "actors": project["characters"],
-        "episodes": [e["episode"] for e in project["episodes"] if e.get("script_file")],
+        "episodes": ready,
+        "single": project.get("content_mode") == "ad",
+        "aspect": project.get("aspect_ratio", "9:16"),
     }
 
 

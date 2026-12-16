@@ -19,7 +19,7 @@ import { TodoProgress } from "./TodoProgress";
 import { MessageFlow, type MessageFlowHandle } from "./chat/MessageFlow";
 
 
-export function AgentCopilot() {
+export function AgentCopilot({ standalone = false }: { standalone?: boolean } = {}) {
   const { t } = useTranslation(["dashboard", "common"]);
   const turns = useAssistantStore((s) => s.turns);
   const draftTurn = useAssistantStore((s) => s.draftTurn);
@@ -148,9 +148,9 @@ export function AgentCopilot() {
   return (
     <div className="relative isolate flex h-full flex-col">
       <header className="flex h-12 shrink-0 items-center gap-1 border-b border-border px-2">
-        <Button variant="ghost" size="icon-sm" onClick={toggleAssistantPanel} aria-label={t("dashboard:collapse_panel")}>
+        {!standalone && <Button variant="ghost" size="icon-sm" onClick={toggleAssistantPanel} aria-label={t("dashboard:collapse_panel")}>
           <PanelRightClose aria-hidden />
-        </Button>
+        </Button>}
         <div className="flex min-w-0 flex-1 items-center gap-2 px-1">
           <h2 className="min-w-0 text-sm font-medium">
             <TruncatedText text={title} />

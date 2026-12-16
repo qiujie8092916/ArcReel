@@ -63,10 +63,7 @@ from server.http.auth import CurrentUser
 from server.http.i18n import Translator
 from server.routers._validators import require_audio_switch_supported, require_video_bucket_capability
 from server.services.admission.image_references import (
-    active_storyboard_ids,
     check_asset_image_limit,
-    check_storyboard_image_limit,
-    planned_previous_storyboard_id,
     reference_image_limit,
     require_i2i_external_image_supply_if_needed,
 )
@@ -98,11 +95,6 @@ def _resolve_request_artifact_episode(
         )
 
 
-class GenerateStoryboardRequest(BaseModel):
-    prompt: str | dict
-    script_file: str
-
-
 class GenerateVideoRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -130,94 +122,6 @@ class EditImageRequest(BaseModel):
     resource_id: str
     instruction: str
     script_file: str | None = None
-
-
-@router.post("/projects/{project_name}/generate/storyboard/{segment_id}")
-async def generate_storyboard(
-    project_name: str,
-    segment_id: str,
-    req: GenerateStoryboardRequest,
-    user: CurrentUser,
-    _t: Translator,
-):
-    """
-    提交分镜图生成任务到队列，立即返回 task_id。
-
-    生成由 GenerationWorker 异步执行，状态通过 SSE 推送。
-    """
-
-    def _sync():
-        pm_local = get_project_manager()
-        project = pm_local.load_project(project_name)
-        script = pm_local.load_script(project_name, req.script_file)
-        episode = _resolve_request_artifact_episode(project, script, req.script_file)
-        items, id_field, _, _, _ = get_storyboard_items(script)
-        resolved = find_storyboard_item(items, id_field, segment_id)
-        if resolved is None:
-            raise NotFoundError("segment_not_found", id=segment_id)
-        if resolved[0].get("image_prompt") is None:
-            raise ConflictError("script_prompt_pending", segment_id=segment_id)
-        require_admitted_storyboard_references(project, [resolved[0]])
-        previous_id = planned_previous_storyboard_id(items, id_field, resolved[1])
-
-        return project, script, episode, pm_local.get_project_path(project_name), previous_id
-
-    project, script, episode, path, previous_id = await run_sync_transaction(_sync)
-    queue = get_generation_queue()
-    maximum, model = await reference_image_limit(project_name, project, path)
-    planned_ids = await active_storyboard_ids(
-        queue,
-        project_name=project_name,
-        resource_ids=[previous_id] if previous_id is not None else [],
-        script_file=req.script_file,
-        user_id=user.id,
-    )
-
-    def check_limit() -> int:
-        current_script = (
-            get_project_manager().load_script(project_name, req.script_file) if previous_id is not None else script
-        )
-        return check_storyboard_image_limit(
-            project,
-            current_script,
-            path,
-            episode=episode,
-            resource_id=segment_id,
-            limit=(maximum, model),
-            planned_ids=planned_ids,
-        )
-
-    try:
-        ref_count = await run_sync_transaction(check_limit)
-    except ImageCapabilityError as exc:
-        raise BadRequestError(exc.code, **exc.params).with_diagnostic({"code": exc.code, "params": exc.params}) from exc
-    await require_i2i_external_image_supply_if_needed(project, has_references=ref_count > 0)
-
-    spec = TaskSpec.from_request(
-        task_type="storyboard",
-        media_type="image",
-        resource_id=segment_id,
-        prompt=req.prompt,
-        script_file=req.script_file,
-    )
-
-    result = await queue.enqueue_task(
-        project_name=project_name,
-        task_type=spec.task_type,
-        media_type=spec.media_type,
-        resource_id=spec.resource_id,
-        script_file=spec.script_file,
-        payload=spec.payload,
-        source="webui",
-        user_id=user.id,
-    )
-
-    return {
-        "success": True,
-        "task_id": result["task_id"],
-        "deduped": result.get("deduped", False),
-        "message": _t("storyboard_task_submitted", segment_id=segment_id),
-    }
 
 
 @router.post("/projects/{project_name}/generate/video/{segment_id}")
